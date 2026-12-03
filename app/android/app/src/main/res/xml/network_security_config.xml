@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Fertige App (0.131, Sicherheitsprüfung 16.11.): nur verschlüsselte Verbindungen (https), keine Ausnahmen.
+  Die Entwickler-Fassung erlaubt den Simulator-Mac über src/debug/res/xml/network_security_config.xml.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

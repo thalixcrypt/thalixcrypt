@@ -1,0 +1,9 @@
+data/
+updates/
+*.log
+firebase-key.json
+homeassistant.git/
+hermes/
+openclaw/
+apns-key.p8
+apns.json

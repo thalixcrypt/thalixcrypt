@@ -1,0 +1,9 @@
+{
+  "react-native-firebase": {
+    "app_data_collection_default_enabled": false,
+    "analytics_auto_collection_enabled": false,
+    "messaging_auto_init_enabled": true,
+    "messaging_android_notification_channel_id": "messages",
+    "messaging_android_notification_color": "@color/notification_green"
+  }
+}

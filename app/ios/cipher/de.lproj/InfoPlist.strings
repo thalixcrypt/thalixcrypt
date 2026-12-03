@@ -1,0 +1,6 @@
+/* Erlaubnis-Texte (0.101) – iPhone zeigt sie in der Handy-Sprache */
+"NSLocationWhenInUseUsageDescription" = "Für den SOS-Notruf: thalixcrypt schickt deinen Standort nur in dem Moment, in dem du den Notruf auslöst – verschlüsselt an deine Notfall-Kontakte.";
+"NSCameraUsageDescription" = "thalixcrypt braucht die Kamera für Fotos, Videoanrufe und zum Scannen von QR-Codes.";
+"NSFaceIDUsageDescription" = "Mit Face ID öffnest du deinen Passwort-Tresor.";
+"NSMicrophoneUsageDescription" = "thalixcrypt braucht das Mikrofon für Sprachnachrichten und Anrufe.";
+"NSPhotoLibraryAddUsageDescription" = "Damit du Fotos und Videos aus Chats in deiner Mediathek speichern kannst.";

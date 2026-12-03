@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Djordje Pavlovic
+name: thalixcrypt
+version: "1.21.2"
+slug: thalixcrypt
+description: Ende-zu-Ende-verschlüsselte Meldungen und Steuerung aufs Handy über den Messenger thalixcrypt (unabhängiges Projekt, kein offizielles Home-Assistant-Produkt)
+url: https://thalixcrypt.de
+arch:
+  - aarch64
+  - amd64
+  - armv7
+init: false
+startup: application
+boot: auto
+homeassistant_api: true
+host_network: true # Geräte im Haus suchen (SSDP-Ruf ins Heimnetz), User 02.11. einverstanden
+map:
+  - share:ro # eigener Server im selben Home Assistant (Add-on „thalixcrypt Server“, 30.11.)
+options:
+  allowed_users: []
+  greeting: true
+  alarm_sound: true
+  radio_ignore: []
+schema:
+  name: match(^[A-Za-z0-9_.]{3,20}$)?
+  allowed_users:
+    - str
+  greeting: bool
+  alarm_sound: bool?
+  radio_pin: password?
+  radio_ignore:
+    - str
+  server: url?

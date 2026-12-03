@@ -1,0 +1,6 @@
+/* Тексти дозволів (0.101) */
+"NSLocationWhenInUseUsageDescription" = "Для SOS-виклику: thalixcrypt надсилає твоє місцезнаходження лише в момент, коли ти запускаєш виклик, – зашифровано твоїм екстреним контактам.";
+"NSCameraUsageDescription" = "thalixcrypt потрібна камера для фото, відеодзвінків і сканування QR-кодів.";
+"NSFaceIDUsageDescription" = "За допомогою Face ID ти відкриваєш свій сейф паролів.";
+"NSMicrophoneUsageDescription" = "thalixcrypt потрібен мікрофон для голосових повідомлень і дзвінків.";
+"NSPhotoLibraryAddUsageDescription" = "Щоб ти міг зберігати фото й відео з чатів у медіатеці.";

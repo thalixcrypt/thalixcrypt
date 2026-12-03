@@ -1,0 +1,6 @@
+/* Permission texts (0.101) */
+"NSLocationWhenInUseUsageDescription" = "For the SOS emergency call: thalixcrypt sends your location only at the moment you trigger it – encrypted to your emergency contacts.";
+"NSCameraUsageDescription" = "thalixcrypt needs the camera for photos, video calls and scanning QR codes.";
+"NSFaceIDUsageDescription" = "Use Face ID to open your password vault.";
+"NSMicrophoneUsageDescription" = "thalixcrypt needs the microphone for voice messages and calls.";
+"NSPhotoLibraryAddUsageDescription" = "So you can save photos and videos from chats to your photo library.";

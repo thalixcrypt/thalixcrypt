@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Farbe des Benachrichtigungs-Zeichens (0.12), Neongrün wie in der App -->
+    <color name="notification_green">#BDFC4D</color>
+</resources>

@@ -1,0 +1,9 @@
+{
+  "license": "AGPL-3.0-only",
+  "name": "cipher-callbot",
+  "private": true,
+  "description": "Nur zum Testen der Anrufe (Gegenüber auf dem Mac), gehört nicht zur App",
+  "dependencies": {
+    "@roamhq/wrtc": "^0.10.0"
+  }
+}

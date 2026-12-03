@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# © 2026 thalixcrypt
+configuration:
+  name:
+    name: Name des Bots (nur für Profis)
+    description: Leer lassen! Nach dem Start erscheint in Home Assistant die Mitteilung „Mit thalixcrypt verbinden“ – ein Tipp darauf, und dein Zuhause heißt automatisch <dein Name>_zuhause. Nur alte Installationen und Profis tragen hier einen eigenen Namen ein (3–20 Zeichen, danach nicht mehr ändern).
+  allowed_users:
+    name: Weitere erlaubte Nutzer (nur für Profis)
+    description: Leer lassen – wer in der App „Verbinden“ tippt, ist automatisch der Besitzer. Hier nur zusätzliche thalixcrypt-Usernamen eintragen, die Nachrichten bekommen und Befehle schicken dürfen.
+  greeting:
+    name: Begrüßung
+    description: Schickt jedem erlaubten Nutzer einmal eine kurze Begrüßung, sobald er die Kontaktanfrage angenommen hat.
+  alarm_sound:
+    name: Alarm-Töne über Radios
+    description: Spielt beim Ein- und Ausschalten der Alarmanlage einen Piepton und bei einem Einbruch-Alarm eine Sirene (bis jemand reagiert, höchstens 30 Minuten) über Internetradios im Haus (Frontier-Silicon-Chip, z. B. Kenwood, Hama, Medion, Roberts). Danach wird das Radio wieder wie vorher eingestellt.
+  radio_pin:
+    name: Radio-PIN
+    description: Nur nötig, wenn du die PIN deines Radios geändert hast. Leer lassen = Werkseinstellung 1234.
+  radio_ignore:
+    name: Radios nicht benutzen
+    description: Einfacher geht es in der App unter Zuhause → Durchsage → Radios verwalten. Hier eingetragene Namen oder Adressen werden beim Start übernommen.
+  server:
+    name: Server (nur für Tests)
+    description: Leer lassen – dann wird https://thalixcrypt.de benutzt.

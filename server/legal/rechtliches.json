@@ -1,0 +1,240 @@
+{
+  "stand": "01.12.2026",
+  "hinweis": "Diese Datei gibt es zweimal: server/legal/rechtliches.json (Webseiten) und cipher/src/legal/rechtliches.json (App). Immer beide gleich halten – der Server-Selbsttest prüft das. „neu“ = Kurzfassung der letzten Änderung für den Hinweis in der App (Chatliste), Abschnitte mit \"neu\": true bekommen dort ein NEU. Ändert sich „stand“, sehen alle bestehenden Nutzer den Hinweis einmal.",
+  "neu": [
+    "Die Bedingungen sind kürzer und klarer geworden. Für dich ändert sich nichts."
+  ],
+  "nutzung": [
+    {
+      "title": "1. Wer steckt dahinter?",
+      "lines": [
+        "thalixcrypt wird von Djordje Pavlovic als Privatperson entwickelt und betrieben – ohne Firma, ohne Werbung und ohne damit Geld zu verdienen. Fragen und Probleme: @support in der App oder siehe Impressum. Wir antworten so schnell es geht."
+      ],
+      "neu": true
+    },
+    {
+      "title": "2. Kostenlos – und ehrlich zu den Grenzen",
+      "lines": [
+        "• thalixcrypt ist kostenlos. Wir geben uns Mühe, dass alles zuverlässig läuft, können aber nicht versprechen, dass es immer fehlerfrei und erreichbar ist. Funktionen können sich ändern.",
+        "• Die Verschlüsselung entspricht dem Stand der Technik. Eine Prüfung durch unabhängige Fachleute steht noch aus. Keine Software ist vollkommen sicher."
+      ],
+      "neu": true
+    },
+    {
+      "title": "3. Wer darf thalixcrypt nutzen?",
+      "lines": [
+        "• Du musst mindestens 16 Jahre alt sein. Wer jünger ist, braucht die Einwilligung der Eltern.",
+        "• Halte Passwort und Rettungsschlüssel (12 Wörter) geheim und bewahre den Rettungsschlüssel sicher auf. Ohne ihn können wir dein Konto nicht wiederherstellen."
+      ]
+    },
+    {
+      "title": "4. Was ist nicht erlaubt?",
+      "lines": [
+        "• Für deine Inhalte bist allein du verantwortlich.",
+        "• Rechtswidrige Inhalte verschicken oder thalixcrypt für Straftaten nutzen.",
+        "• Andere belästigen, bedrohen oder massenhaft Kontaktanfragen verschicken (Spam).",
+        "• Konten automatisiert anlegen oder den Server absichtlich überlasten oder angreifen.",
+        "• Sicherheitslücken ausnutzen. Findest du eine Lücke, melde sie bitte (Einstellungen → Problem melden oder per E-Mail) – dafür bist du willkommen."
+      ]
+    },
+    {
+      "title": "5. Sperren und Beenden",
+      "lines": [
+        "• Du kannst dein Konto jederzeit selbst löschen (Einstellungen → Konto löschen).",
+        "• Wir dürfen ein Konto sperren oder löschen, wenn es gegen diese Bedingungen verstößt.",
+        "• Wir dürfen thalixcrypt ganz oder teilweise einstellen. Wenn möglich, sagen wir es rechtzeitig vorher in der App, damit du Notizen und Passwörter sichern kannst."
+      ]
+    },
+    {
+      "title": "6. Deine Daten und Sicherungen",
+      "lines": [
+        "• Chats liegen nur auf deinem Handy. Geht das Handy verloren oder wird die App gelöscht, sind sie weg – das ist so gewollt.",
+        "• Für Sicherungen deiner Notizen und Passwörter (Sicherungsdatei) bist du selbst verantwortlich.",
+        "• Wie wir mit Daten umgehen, steht in der Datenschutzerklärung."
+      ]
+    },
+    {
+      "title": "7. Zuhause, Alarm und Notfälle",
+      "lines": [
+        "• Die Zuhause-Funktionen (Meldungen aus Home Assistant, Alarmanlage, Wasser- und Rauchmeldungen, Durchsage) und der SOS-Notruf sind Hilfsmittel für den Alltag. Sie ersetzen keine geprüfte Alarmanlage, keine Rauch- oder Wassermelder mit eigenem Warnton und keinen Notruf.",
+        "• Ob eine Meldung ankommt, hängt von vielem ab, worauf wir keinen Einfluss haben: Strom und Internet bei dir zu Hause, Home Assistant und deine Geräte, dein Handy (Akku, Stummschaltung, Energiesparen) und die Benachrichtigungsdienste von Google und Apple. Wir können deshalb nicht zusagen, dass jede Meldung rechtzeitig oder überhaupt ankommt.",
+        "• Bei echter Gefahr rufe immer direkt 112 (Feuerwehr, Rettungsdienst) oder 110 (Polizei) an.",
+        "• Geräte, die du aus der Ferne schaltest, schaltest du in eigener Verantwortung. Schalte nichts aus der Ferne ein, was unbeaufsichtigt gefährlich werden kann (zum Beispiel Heizlüfter oder Bügeleisen).",
+        "• Für die Haftung gilt auch hier Punkt 8 „Haftung“."
+      ]
+    },
+    {
+      "title": "8. Haftung",
+      "lines": [
+        "• thalixcrypt ist ein Geschenk. Wir haften deshalb nur für Vorsatz und grobe Fahrlässigkeit – auch für Schäden durch Meldungen, die zu spät oder gar nicht ankommen (siehe Punkt 7).",
+        "• Wo das Gesetz eine Haftung zwingend vorschreibt (bei Verletzung von Leben, Körper oder Gesundheit und nach dem Produkthaftungsgesetz), bleibt sie unberührt."
+      ],
+      "neu": true
+    },
+    {
+      "title": "9. Früh dabei = dauerhaft gratis",
+      "lines": [
+        "• Notizen und Passwort-Tresor sollen irgendwann kostenpflichtig werden („thalixcrypt Plus“). Wann, steht noch nicht fest.",
+        "• Wer sein Konto anlegt, bevor wir thalixcrypt Plus einführen, behält Notizen und Passwort-Tresor im dann bestehenden Umfang dauerhaft kostenlos – solange das Konto besteht und wir thalixcrypt betreiben.",
+        "• Das gilt nur für das eigene Konto und ist nicht übertragbar. Zusatzfunktionen, die später neu dazukommen, sind davon nicht automatisch umfasst."
+      ]
+    },
+    {
+      "title": "10. Änderungen dieser Bedingungen",
+      "lines": [
+        "Ändern sich diese Bedingungen, sagen wir es dir in der App. Bist du nicht einverstanden, kannst du dein Konto löschen."
+      ]
+    },
+    {
+      "title": "11. Anwendbares Recht",
+      "lines": [
+        "Es gilt deutsches Recht. Bist du Verbraucher mit Wohnsitz in einem anderen EU-Land, behältst du den Schutz der zwingenden Verbraucherrechte dieses Landes."
+      ]
+    }
+  ],
+  "impressum": [
+    {
+      "lines": [
+        "thalixcrypt — Djordje Pavlovic",
+        "c/o Online-Impressum 5880",
+        "Europaring 90",
+        "53757 Sankt Augustin"
+      ]
+    },
+    {
+      "title": "Kontakt",
+      "lines": [
+        "E-Mail: banano@tutamail.com",
+        "Zweiter Kontaktweg:",
+        "https://mein.online-impressum.de/thalixcrypt/#zweiterkontaktweg",
+        "Briefzustellung:",
+        "https://mein.online-impressum.de/thalixcrypt/#brief"
+      ]
+    },
+    {
+      "title": "Zuständige Aufsichtsbehörde",
+      "lines": [
+        "Medienanstalt Hessen",
+        "Sitz: Deutschland"
+      ]
+    },
+    {
+      "lines": [
+        "Das hier angegebene Impressum gilt für alle Belange der Impressumspflicht sowie für alle Social-Media-Auftritte und ggf. für journalistisch-redaktionelle Inhalte.",
+        "Nicht bereit oder verpflichtet, an Streitbeilegungsverfahren vor einer Verbraucherschlichtungsstelle teilzunehmen.",
+        "Vollständiges Impressum: https://mein.online-impressum.de/thalixcrypt/"
+      ]
+    },
+    {
+      "title": "Haftungshinweis",
+      "lines": [
+        "Trotz sorgfältiger inhaltlicher Kontrolle übernehmen wir keine Haftung für die Inhalte externer Links. Für den Inhalt der verlinkten Seiten sind ausschließlich deren Betreiber verantwortlich."
+      ]
+    },
+    {
+      "lines": [
+        "thalixcrypt ist ein privates, nicht-gewerbliches Hobbyprojekt und kostenlos."
+      ]
+    }
+  ],
+  "datenschutz": [
+    {
+      "title": "1. Wer ist verantwortlich?",
+      "lines": [
+        "thalixcrypt — Djordje Pavlovic, c/o Online-Impressum 5880, Europaring 90, 53757 Sankt Augustin. E-Mail: banano@tutamail.com"
+      ]
+    },
+    {
+      "title": "2. Das Wichtigste in Kürze",
+      "lines": [
+        "• Deine Nachrichten, Gruppen-Namen, Notizen und Passwörter sind Ende-zu-Ende-verschlüsselt. Lesen kann sie nur, wer im Chat ist. Der Server kann sie nicht lesen.",
+        "• Wir brauchen weder Telefonnummer noch E-Mail-Adresse und lesen dein Adressbuch nicht.",
+        "• Keine Werbung, kein Tracking, keine Analyse-Werkzeuge. Deine Daten werden nicht verkauft.",
+        "• Der Server speichert nur, was nötig ist, damit Nachrichten ankommen."
+      ]
+    },
+    {
+      "title": "3. Welche Daten liegen auf dem Server?",
+      "lines": [
+        "• Benutzername – damit andere dich finden (nur bei exakter Eingabe). Bis du dein Konto löschst.",
+        "• Passwort und Rettungsschlüssel (12 Wörter) – nur als nicht umkehrbarer Prüfwert. Bis zur Kontolöschung.",
+        "• Datum der Kontoerstellung (nur der Tag). Bis zur Kontolöschung.",
+        "• Anmelde-Sitzung (nur als Prüfwert) – damit du angemeldet bleibst. 365 Tage nach der letzten Nutzung bzw. bis zur Abmeldung.",
+        "• Kontakte, Kontaktanfragen, Blockierungen – damit Nachrichten richtig ankommen. Bis zur Löschung; offene Anfragen höchstens 30 Tage.",
+        "• Gruppen: Nummer, Mitglieder, Admins – damit Nachrichten an alle Mitglieder gehen. Der Gruppen-Name ist verschlüsselt. Bis die Gruppe gelöscht wird.",
+        "• Öffentliche Schlüssel – um die Verschlüsselung aufzubauen. Die geheimen Schlüssel bleiben auf deinem Handy. Bis zur Kontolöschung.",
+        "• Verschlüsselte Nachrichten – nur bis dein Handy sie abholt, höchstens 4 Wochen.",
+        "• Fotos, Videos, Dateien, Sprachnachrichten und Profilbilder – nur als unlesbarer, verschlüsselter Datensalat, bis alle Empfänger sie abgeholt haben, höchstens 4 Wochen. Den Schlüssel bekommen nur die Empfänger. Dein Profilbild sehen nur deine Kontakte.",
+        "• Einladungslinks – 7 Tage bzw. bis sie benutzt wurden.",
+        "• Weckruf-Adresse deines Handys (Push-Token) – damit „Neue Nachricht“ erscheint. Bis zur Abmeldung.",
+        "• Stummschaltungen, die du für Kontakte oder Gruppen einstellst – damit dafür keine Benachrichtigung kommt. Bis zum Ende der Stummschaltung.",
+        "• Zahl deiner ungelesenen Nachrichten – für die Zahl am App-Symbol und die Erinnerung „Du hast ungelesene Nachrichten“. Wird beim Öffnen der App zurückgesetzt.",
+        "• Problem-Meldungen aus der App („Problem melden“) – nur wenn du selbst eine schickst: dein Text, dein Benutzername und, wenn du das Häkchen setzt, App-Version, Version des Betriebssystems, Handy-Modell und Sprache. Damit wir Fehler finden und nachfragen können. Höchstens 90 Tage.",
+        "• Automatische Fehlermeldungen – wenn die App beim Verschlüsseln oder Abholen einen schweren Fehler bemerkt: nur der Fehlertext, App-Version und Version des Betriebssystems, ohne Inhalte. Höchstens 90 Tage.",
+        "• Meldungen über andere Nutzer („Melden …“) – nur wenn du selbst jemanden meldest: wer meldet, wer gemeldet wird, der Grund und, nur wenn du das ausdrücklich auswählst, die letzten Nachrichten dieser Person an dich. Damit wir Missbrauch prüfen können. Höchstens 180 Tage.",
+        "• Gelöschte Benutzernamen – nur als nicht umkehrbarer Prüfwert, damit sich niemand sofort unter deinem alten Namen ausgeben kann. 12 Monate.",
+        "• Zuhause (Home Assistant): Wenn du ein Zuhause verbindest, merkt sich der Server, welche Kontakte benachrichtigt werden, falls das Zuhause nicht mehr erreichbar ist. Bis du die Verbindung trennst.",
+        "Nicht gespeichert werden: Inhalte deiner Nachrichten im Klartext, Telefonnummer, E-Mail-Adresse, Adressbuch, Standort. Der Server schreibt keine IP-Adressen und keine Benutzernamen in seine Protokolle.",
+        "Für die Anzeige „Aktuell nutzen … Menschen thalixcrypt“ gibt der Server nur die Gesamtzahl der Konten heraus.",
+        "Besucherzähler der Webseite (thalixcrypt.de / thalixcrypt.com): Gespeichert wird nur die Gesamtzahl der Besuche. Damit ein Besuch am selben Tag nicht mehrfach zählt, bildet der Server aus der IP-Adresse und einem täglich neuen Zufallswert einen nicht umkehrbaren Prüfwert – nur im Arbeitsspeicher, spätestens um Mitternacht gelöscht. Weder IP-Adresse noch Prüfwert werden gespeichert, es werden keine Cookies gesetzt und nichts auf deinem Gerät abgelegt."
+      ]
+    },
+    {
+      "title": "4. Was bleibt nur auf deinem Handy?",
+      "lines": [
+        "Chats, Fotos, Profilbilder, Spitznamen und Farben deiner Kontakte, Notizen und der Passwort-Tresor liegen verschlüsselt (AES-256) nur auf deinem Handy, der Schlüssel im Sicherheitschip. Sicherungsdateien erstellst nur du selbst – sie sind mit deinem Passwort verschlüsselt.",
+        "• Kamera: zum Scannen von QR-Codes, für Fotos und Videos, die du verschickst, und für Videoanrufe – nur wenn du das selbst startest.",
+        "• Mikrofon: für Sprachnachrichten, Anrufe und Durchsagen – nur während du aufnimmst oder telefonierst.",
+        "• Standort: nur wenn du den SOS-Notruf auslöst. Dann wird dein Standort einmal abgefragt und Ende-zu-Ende-verschlüsselt an deine Notfall-Kontakte geschickt. Der Server kann ihn nicht lesen und speichert ihn nicht.",
+        "• Fingerabdruck: wird vom Handy geprüft. thalixcrypt erhält nur „passt“ oder „passt nicht“.",
+        "• Zwischenablage: kopierte Passwörter werden nach 30 Sekunden gelöscht."
+      ]
+    },
+    {
+      "title": "5. Benachrichtigungen über Google und Apple",
+      "lines": [
+        "Damit dein Handy von neuen Nachrichten erfährt, nutzen wir Firebase Cloud Messaging von Google Ireland Limited, Gordon House, Barrow Street, Dublin 4, Irland. Google erhält dabei nur die Weckruf-Adresse deines Handys und den Zeitpunkt – ohne Absender und ohne Inhalt (der Text lautet immer nur „Neue Nachricht“ bzw. „Neue Kontaktanfrage“).",
+        "Eine Übermittlung in die USA ist möglich; Google ist nach dem EU-US Data Privacy Framework zertifiziert.",
+        "Auf dem iPhone laufen Benachrichtigungen über den Apple Push Notification Service (Apple Distribution International Ltd., Cork, Irland); Anrufe meldet unser Server dort direkt bei Apple an. Auch Apple erhält nur die Weckruf-Adresse, den Zeitpunkt und die Art (Nachricht oder Anruf) – ohne Absender und ohne Inhalt.",
+        "Datenschutzerklärung von Google:",
+        "https://policies.google.com/privacy"
+      ]
+    },
+    {
+      "title": "6. Rechtsgrundlagen",
+      "lines": [
+        "• Betrieb des Messengers (Konto, Zustellung, Weckruf): Art. 6 Abs. 1 lit. b DSGVO (Nutzungsvertrag).",
+        "• Sicherheit des Servers (z. B. Schutz vor Missbrauch): Art. 6 Abs. 1 lit. f DSGVO.",
+        "• Besucherzähler der Webseite: Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse, die Reichweite der Seite zu kennen).",
+        "• Meldungen über andere Nutzer und automatische Fehlermeldungen: Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse, Missbrauch zu verhindern und Fehler zu beheben).",
+        "• Problem-Meldungen: Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse, Fehler der App zu beheben).",
+        "• Schutz vor massenhaft angelegten Konten: Beim Anlegen eines Kontos bildet der Server aus deiner IP-Adresse einen nicht umkehrbaren Prüfwert mit täglich neuem Zufall, nur im Arbeitsspeicher, höchstens einen Tag. Die IP-Adresse selbst wird nicht gespeichert. Art. 6 Abs. 1 lit. f DSGVO."
+      ]
+    },
+    {
+      "title": "7. Wo steht der Server?",
+      "lines": [
+        "Bei der Hetzner Online GmbH, Industriestr. 25, 91710 Gunzenhausen, im Rechenzentrum Falkenstein (Deutschland). Mit Hetzner besteht ein Vertrag zur Auftragsverarbeitung. Für Anrufe läuft dort zusätzlich ein Vermittlungs-Server: Er leitet Gespräche nur verschlüsselt weiter, wenn sich die Handys nicht direkt erreichen, und kann nicht mithören. Dabei sieht er technisch bedingt die IP-Adressen der beteiligten Handys, speichert sie aber nicht dauerhaft."
+      ]
+    },
+    {
+      "title": "8. Deine Rechte",
+      "lines": [
+        "Du hast das Recht auf Auskunft, Berichtigung, Löschung, Einschränkung der Verarbeitung, Datenübertragbarkeit und Widerspruch. Schreib dafür einfach an banano@tutamail.com. Dein Konto kannst du jederzeit selbst löschen: Einstellungen → „Konto löschen“. Anleitung, auch ohne Zugriff auf die App: https://thalixcrypt.de/konto-loeschen",
+        "Du kannst dich außerdem bei einer Datenschutz-Aufsichtsbehörde beschweren, zum Beispiel beim Hessischen Beauftragten für Datenschutz und Informationsfreiheit, Gustav-Stresemann-Ring 1, 65189 Wiesbaden."
+      ]
+    },
+    {
+      "title": "9. Kinder",
+      "lines": [
+        "thalixcrypt ist ab 16 Jahren. Jüngere brauchen die Einwilligung ihrer Eltern."
+      ]
+    },
+    {
+      "title": "10. Änderungen",
+      "lines": [
+        "Wenn sich etwas ändert, passen wir diese Erklärung an und weisen in der App darauf hin."
+      ]
+    }
+  ]
+}

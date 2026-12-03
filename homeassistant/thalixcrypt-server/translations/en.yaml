@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Djordje Pavlovic
+configuration:
+  port:
+    name: Port
+    description: The app reaches your server on this port (https). Default 8790.
+  push_via_thalixcrypt:
+    name: Notifications via thalixcrypt.de
+    description: On = your server only asks thalixcrypt.de to “wake the phone” – no content, no sender, no names. This is the only way the phone rings for new messages, calls and alarms while the app is closed. Off = no connection to thalixcrypt.de at all; you see new things when you open the app.
+  allow_signup:
+    name: Allow new accounts
+    description: Off = nobody can create a new account (the first account and the Home add-on always work). Turn off once your whole family has an account.
+  certfile:
+    name: Own certificate (advanced)
+    description: Leave empty – the add-on creates its own certificate, which the app trusts via QR code. Only if you already have a valid certificate (e.g. Let's Encrypt in /ssl): file name, e.g. fullchain.pem.
+  keyfile:
+    name: Certificate key (advanced)
+    description: Belongs to your own certificate, e.g. privkey.pem.

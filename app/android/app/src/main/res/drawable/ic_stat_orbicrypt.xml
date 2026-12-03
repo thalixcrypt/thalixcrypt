@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Zeichen in der Statusleiste (0.12): der Schlüssel aus dem App-Symbol, einfarbig weiß -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:pivotX="20"
+        android:pivotY="21"
+        android:translateX="-8"
+        android:translateY="-9"
+        android:scaleX="0.56"
+        android:scaleY="0.56"
+        android:rotation="-45">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M0,21a10,10 0,1 0,20 0a10,10 0,1 0,-20 0z M5.5,21a4.5,4.5 0,1 0,9 0a4.5,4.5 0,1 0,-9 0z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M18,18H40V24H18z M28,24h4.5v6.5h-4.5z M35.5,24h4.5v8.5h-4.5z" />
+    </group>
+</vector>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kopierte Bilder (0.81): nur dieser eine Ordner im Cache ist für andere Apps per Zwischenablage lesbar -->
+<paths>
+  <cache-path name="clip" path="clip/" />
+</paths>

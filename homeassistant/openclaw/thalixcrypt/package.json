@@ -1,0 +1,20 @@
+{
+  "name": "thalixcrypt",
+  "version": "1.0.0",
+  "description": "thalixcrypt channel for OpenClaw – end-to-end encrypted messenger (MLS, X-Wing)",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "peerDependencies": {
+    "openclaw": ">=2026.10.6"
+  },
+  "openclaw": {
+    "extensions": ["./dist/index.js"],
+    "setupEntry": "./dist/setup-entry.js",
+    "channel": {
+      "id": "thalixcrypt",
+      "label": "thalixcrypt",
+      "selectionLabel": "thalixcrypt (end-to-end encrypted)",
+      "blurb": "End-to-end encrypted messenger without phone number – https://thalixcrypt.de"
+    }
+  }
+}

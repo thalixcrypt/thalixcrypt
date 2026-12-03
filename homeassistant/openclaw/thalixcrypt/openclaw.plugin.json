@@ -1,0 +1,36 @@
+{
+  "id": "thalixcrypt",
+  "name": "thalixcrypt",
+  "description": "thalixcrypt channel: end-to-end encrypted messages between OpenClaw and the thalixcrypt app.",
+  "channels": ["thalixcrypt"],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "channelConfigs": {
+    "thalixcrypt": {
+      "label": "thalixcrypt",
+      "description": "Bot account and allowed thalixcrypt users.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "botName": { "type": "string", "pattern": "^[A-Za-z0-9_.]{3,20}$" },
+          "allowFrom": { "type": "array", "items": { "type": "string" } },
+          "defaultTo": { "type": "string" },
+          "greeting": { "type": "string" },
+          "apiPort": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+          "server": { "type": "string" },
+          "node": { "type": "string" }
+        }
+      },
+      "uiHints": {
+        "botName": { "label": "Bot name (thalixcrypt username, do not change later)" },
+        "allowFrom": { "label": "Allowed thalixcrypt usernames" },
+        "defaultTo": { "label": "Default recipient (cron / notifications)" }
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Nur Entwickler-Fassung (Debug): unverschlüsselte Verbindungen (http) zum Mac aus Sicht des Simulators
+  (10.0.2.2 / localhost = Server + Metro). Die fertige App hat diese Ausnahme seit 0.131 nicht mehr (main/res/xml).
+-->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">10.0.2.2</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

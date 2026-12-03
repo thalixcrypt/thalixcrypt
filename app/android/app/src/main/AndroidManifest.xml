@@ -1,0 +1,121 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 0.12: Benachrichtigung bei neuer Nachricht (Ton, Vibration, Zeichen oben in der Leiste) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- SOS-Notruf (26.10.): Standort nur im Moment des Notrufs, nie im Hintergrund -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- 0.21: QR-Code scannen (Kontakt hinzufügen, Verbindung prüfen). Wird erst beim ersten Scannen gefragt. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Play-Vorabprüfung 18.11.: Kamera-/QR-Seiten sind hochkant fest – darf aber keine Geräte ausschließen -->
+    <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
+    <!-- 0.33: Sprachanrufe (Mikrofon wird erst beim ersten Anruf gefragt), Ton-Umschaltung, Bildschirm aus am Ohr -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Anruf bei gesperrtem Handy als Vollbild (0.51) -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
+    <application
+      android:name=".MainApplication"
+      android:label="@string/app_name"
+      android:icon="@mipmap/ic_launcher"
+      android:roundIcon="@mipmap/ic_launcher_round"
+      android:allowBackup="false"
+      android:theme="@style/AppTheme"
+      android:usesCleartextTraffic="${usesCleartextTraffic}"
+      android:networkSecurityConfig="@xml/network_security_config"
+      android:supportsRtl="true">
+      <!-- Zeichen oben in der Statusleiste bei neuer Nachricht -->
+      <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_orbicrypt" />
+      <activity
+        android:name=".MainActivity"
+        android:label="@string/app_name"
+        android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+        android:launchMode="singleTask"
+        android:windowSoftInputMode="adjustResize"
+        android:exported="true">
+        <intent-filter>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent-filter>
+        <!-- Einladungslinks: thalixcrypt://einladung/... (ab 12.10.), orbicrypt://... (ab 11.10.) und cipher://einladung/... (ab 0.8, Server nutzt das noch) öffnen die App -->
+        <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="cipher" android:host="einladung" />
+            <data android:scheme="orbicrypt" android:host="einladung" />
+            <data android:scheme="thalixcrypt" android:host="einladung" />
+        </intent-filter>
+        <!-- Teilen an thalixcrypt (0.81): Fotos, Videos, Dateien und Text aus anderen Apps -->
+        <intent-filter>
+            <action android:name="android.intent.action.SEND" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="*/*" />
+        </intent-filter>
+        <intent-filter>
+            <action android:name="android.intent.action.SEND_MULTIPLE" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="image/*" />
+            <data android:mimeType="video/*" />
+        </intent-filter>
+        <!-- Prüf-Links als Internet-Adresse (0.84): https://thalixcrypt.de/p/… öffnet direkt die App (assetlinks.json) -->
+        <intent-filter android:autoVerify="true">
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" android:host="thalixcrypt.de" android:pathPrefix="/p/" />
+            <data android:scheme="https" android:host="thalixcrypt.de" android:pathPrefix="/z/" />
+        </intent-filter>
+        <!-- Prüf-Links (0.19): thalixcrypt://pruefen/<absender>/<code> -->
+        <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="thalixcrypt" android:host="pruefen" />
+            <data android:scheme="thalixcrypt" android:host="zuhause" />
+            <data android:scheme="thalixcrypt" android:host="server" /> <!-- eigener Server: QR-Code der Einrichtungsseite (30.11.) -->
+            <data android:scheme="thalixcrypt" android:host="hilfe" /> <!-- „Zurück zur App“ auf den Hilfe-Seiten (02.12.: fehlte, Knopf tat auf Android nichts) -->
+        </intent-filter>
+      </activity>
+      <!-- QR-Scanner (0.21, ohne Google-Dienste) -->
+      <activity
+        android:name=".qr.QrScanActivity"
+        android:exported="false"
+        android:screenOrientation="portrait"
+        android:theme="@style/AppTheme" />
+      <!-- Foto aufnehmen (0.30) – landet nur im privaten Zwischenspeicher, nicht in der Galerie -->
+      <activity
+        android:name=".photo.PhotoCaptureActivity"
+        android:exported="false"
+        android:screenOrientation="portrait"
+        android:theme="@style/AppTheme" />
+      <!-- Anruf-Weckruf (0.51): zeigt bei gesperrtem Handy das Anruf-Vollbild -->
+      <receiver
+        android:name=".call.CallRingReceiver"
+        android:exported="true"
+        android:permission="com.google.android.c2dm.permission.SEND">
+        <intent-filter>
+          <action android:name="com.google.android.c2dm.intent.RECEIVE" />
+        </intent-filter>
+      </receiver>
+      <!-- Video abspielen (0.51) – direkt aus dem Arbeitsspeicher -->
+      <activity
+        android:name=".media.VideoPlayerActivity"
+        android:exported="false"
+        android:configChanges="orientation|screenSize|screenLayout"
+        android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+          <!-- Bild kopieren (0.81): Zwischenablage braucht eine content://-Adresse -->
+      <provider
+        android:name="androidx.core.content.FileProvider"
+        android:authorities="${applicationId}.clip"
+        android:exported="false"
+        android:grantUriPermissions="true">
+        <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/clip_paths" />
+      </provider>
+    </application>
+</manifest>

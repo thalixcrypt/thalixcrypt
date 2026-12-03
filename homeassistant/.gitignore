@@ -1,0 +1,6 @@
+node_modules/
+.publish/
+__pycache__/
+hermes/thalixcrypt/bot.js
+openclaw/thalixcrypt/bot.cjs
+openclaw/thalixcrypt/dist/

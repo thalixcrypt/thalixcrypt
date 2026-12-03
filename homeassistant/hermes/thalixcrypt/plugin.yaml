@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# © 2026 thalixcrypt
+name: thalixcrypt
+label: thalixcrypt
+kind: platform
+version: 1.0.0
+description: >
+  thalixcrypt messenger for Hermes Agent – end-to-end encrypted (MLS, X-Wing).
+  Starts the small thalixcrypt bot (bot.js, needs Node.js 18+) next to the gateway and
+  talks to it only via 127.0.0.1. Text messages in both directions, cron delivery.
+author: thalixcrypt
+requires_env:
+  - name: THALIXCRYPT_BOT_NAME
+    description: "Username of the bot account (3-20 chars: letters, digits, _ and .). Do not change after the first start."
+    prompt: "thalixcrypt bot name"
+    password: false
+  - name: THALIXCRYPT_ALLOWED_USERS
+    description: "Comma-separated thalixcrypt usernames that may chat with Hermes"
+    prompt: "Allowed thalixcrypt usernames (comma-separated)"
+    password: false
+optional_env:
+  - name: THALIXCRYPT_HOME_CHANNEL
+    description: "Username for cron / notification delivery (default: first allowed user)"
+    prompt: "Home channel username (or empty)"
+    password: false
+  - name: THALIXCRYPT_GREETING
+    description: "First message to each allowed user after they accepted the contact request"
+    prompt: "Greeting (or empty)"
+    password: false
+  - name: THALIXCRYPT_API_PORT
+    description: "Local port between Hermes and the bot (default 8791, only 127.0.0.1)"
+    prompt: "Local port (or empty)"
+    password: false
+  - name: THALIXCRYPT_NODE
+    description: "Path to node (default: node from PATH)"
+    prompt: "Path to node (or empty)"
+    password: false
+  - name: THALIXCRYPT_SERVER
+    description: "Server address (testing only, default https://thalixcrypt.de)"
+    prompt: "Server (or empty)"
+    password: false

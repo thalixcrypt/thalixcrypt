@@ -1,0 +1,7 @@
+{
+  "name": "thalixcrypt-homeassistant",
+  "private": true,
+  "description": "Home-Assistant-Add-on: Bau-Werkzeug (esbuild) – das Add-on selbst braucht keine Pakete",
+  "scripts": {"build": "node build.mjs"},
+  "devDependencies": {"esbuild": "0.24.2"}
+}
