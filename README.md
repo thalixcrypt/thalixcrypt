@@ -42,6 +42,15 @@ Test-Partner für Nachrichten (`app/tools/e2e-bot.mjs`): Passwort der Test-Konte
 
 Interne Namen wie `cipher` oder `com.cipher` stammen aus der Anfangszeit des Projekts.
 
+## KI-Agenten: Hermes und OpenClaw
+
+Deine eigene KI schreibt dir verschlüsselt über thalixcrypt, statt über Telegram. Die Anbindung startet einen eigenen thalixcrypt-Kontakt für deine KI, der nur mit den Benutzern spricht, die du freigibst.
+
+- **Hermes Agent:** `curl -fsSL https://thalixcrypt.de/hermes/install.sh | bash -s -- <Bot-Name> <Benutzer>`
+- **OpenClaw** (braucht Node ≥ 24.22): `curl -fsSL https://thalixcrypt.de/openclaw/install.sh | bash -s -- <Bot-Name> <Benutzer>`
+
+Code: `homeassistant/hermes/` und `homeassistant/openclaw/`. Mehr dazu: https://thalixcrypt.de/ki-agent
+
 ## Veröffentlichung mit Verzögerung
 
 Der Code einer Version erscheint hier, wenn die **nächste** Version herauskommt (spätestens etwa acht Wochen später). Behebungen von Sicherheitslücken erscheinen erst, wenn die meisten Nutzer aktualisiert haben. Die Fassungen in den Stores können deshalb neuer sein als dieser Stand.
@@ -63,6 +72,13 @@ Verwendete Bausteine anderer Projekte stehen unter MIT, Apache 2.0, BSD, ISC ode
 ## English
 
 thalixcrypt is an end-to-end encrypted messenger (MLS with X-Wing post-quantum key exchange) that needs no phone number, plus a secure bridge between Home Assistant and your phone. This repository contains the app (`app/`, React Native), the server (`server/`, Node.js, no dependencies) and the Home Assistant add-ons (`homeassistant/`).
+
+**AI agents: Hermes and OpenClaw** – Your own AI messages you end-to-end encrypted via thalixcrypt instead of Telegram. The integration runs a separate thalixcrypt contact for your AI that only talks to the users you allow.
+
+- **Hermes Agent:** `curl -fsSL https://thalixcrypt.de/hermes/install.sh | bash -s -- <bot-name> <user>`
+- **OpenClaw** (needs Node ≥ 24.22): `curl -fsSL https://thalixcrypt.de/openclaw/install.sh | bash -s -- <bot-name> <user>`
+
+Code: `homeassistant/hermes/` and `homeassistant/openclaw/`. More: https://thalixcrypt.de/ai-agent
 
 - Code is published with a delay: a version's source appears when the next version is released (at most about eight weeks later); security fixes once most users have updated.
 - Bug reports and ideas are welcome; we do not accept code contributions for now.
