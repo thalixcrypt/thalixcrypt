@@ -17,10 +17,10 @@
 </p>
 
 <p align="center">
-  <img src="screenshots/chats.jpg" width="190" alt="Chats">
-  <img src="screenshots/home.jpg" width="190" alt="Your home">
-  <img src="screenshots/alarm.jpg" width="190" alt="Burglar alarm">
-  <img src="screenshots/water.jpg" width="190" alt="Water leak">
+  <img src="screenshots/chats.jpg" width="185" alt="Chats">&nbsp;
+  <img src="screenshots/home.jpg" width="185" alt="Your home">&nbsp;
+  <img src="screenshots/alarm.jpg" width="185" alt="Burglar alarm">&nbsp;
+  <img src="screenshots/water.jpg" width="185" alt="Water leak">
 </p>
 <p align="center"><sub>Chats · Your home · Burglar alarm · Water leak</sub></p>
 
