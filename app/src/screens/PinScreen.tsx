@@ -6,6 +6,7 @@ import {View, Text, StyleSheet, Pressable, TextInput, AppState as RNAppState} fr
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '../navigation/types';
+import ThemeBg from '../components/ThemeBg';
 import {colors} from '../theme/colors';
 import SecretBanner from '../components/SecretBanner';
 import {BackspaceIcon, LockIcon} from '../components/icons';
@@ -84,7 +85,7 @@ export default function PinScreen({navigation, route}: Props) {
     } else if (forwardText !== undefined) {
       navigation.replace('Forward', {text: forwardText, secret: true, photo: forwardPhoto, photos: forwardPhotos, quote: forwardQuote}); // weiterleiten in geheime Chats
     } else {
-      navigation.replace('SecretArea');
+      navigation.replace('SecretArea', {tab: true});
       const target = openChatId ? secretChats.find(c => c.id === openChatId) : undefined;
       if (target) {
         navigation.navigate('Conversation', {chat: target, secret: true}); // direkt in den Chat der Benachrichtigung
@@ -218,7 +219,7 @@ export default function PinScreen({navigation, route}: Props) {
       correctPin();
     } else if (result === 'wiped') {
       setWiped(true);
-      setTimeout(() => navigation.replace('Chats'), 1800);
+      setTimeout(() => navigation.replace('Chats', {tab: true}), 1800);
     }
   };
 
@@ -229,7 +230,7 @@ export default function PinScreen({navigation, route}: Props) {
       }
       navigation.goBack(); // Weiterleiten / Teilen / Notizen abgebrochen → zurück
     } else {
-      navigation.replace('Chats');
+      navigation.replace('Chats', {tab: true});
     }
   };
 
@@ -293,6 +294,7 @@ export default function PinScreen({navigation, route}: Props) {
 
   return (
     <View style={[styles.container, {paddingTop: insets.top + 4, paddingBottom: insets.bottom + 28}]}>
+      <ThemeBg />
       <SecretBanner />
 
       <View style={styles.top}>

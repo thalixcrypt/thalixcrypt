@@ -11,10 +11,13 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -36,6 +39,10 @@ class PhotoCaptureActivity : AppCompatActivity() {
 
   private lateinit var preview: PreviewView
   private var capture: ImageCapture? = null
+  private var camera: Camera? = null
+  private var zoom = 1f
+  private lateinit var zoomLabel: TextView
+  private val hideZoom = Runnable { zoomLabel.animate().alpha(0f).setDuration(300).start() }
   private var back = true
   private var busy = false
 
@@ -47,6 +54,38 @@ class PhotoCaptureActivity : AppCompatActivity() {
     val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
     preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
     root.addView(preview, FrameLayout.LayoutParams(-1, -1))
+
+    // Zoomen mit zwei Fingern (User 05.12.); Anzeige „2,0×“ nur während des Zoomens
+    val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+      override fun onScale(d: ScaleGestureDetector): Boolean {
+        val cam = camera ?: return true
+        val z = cam.cameraInfo.zoomState.value ?: return true
+        // eigener Stand: zoomState hinkt beim schnellen Ziehen hinterher
+        zoom = (zoom * d.scaleFactor).coerceIn(z.minZoomRatio, z.maxZoomRatio)
+        cam.cameraControl.setZoomRatio(zoom)
+        showZoom(zoom)
+        return true
+      }
+    })
+    preview.setOnTouchListener { v, e ->
+      pinch.onTouchEvent(e)
+      if (e.action == MotionEvent.ACTION_UP) v.performClick()
+      true
+    }
+    zoomLabel = TextView(this).apply {
+      setTextColor(Color.WHITE)
+      textSize = 15f
+      gravity = Gravity.CENTER
+      setPadding(dp(14f).toInt(), 0, dp(14f).toInt(), 0)
+      alpha = 0f
+      background = GradientDrawable().apply {
+        cornerRadius = dp(16f)
+        setColor(Color.parseColor("#99131514"))
+      }
+    }
+    root.addView(zoomLabel, FrameLayout.LayoutParams(-2, dp(32f).toInt(), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+      bottomMargin = dp(150f).toInt()
+    })
 
     // Auslöser: weißer Kreis mit neongrünem Ring
     val shutter = View(this).apply {
@@ -82,6 +121,15 @@ class PhotoCaptureActivity : AppCompatActivity() {
     }
   }
 
+  private fun showZoom(ratio: Float) {
+    val txt = String.format(java.util.Locale.US, "%.1f×", ratio)
+    zoomLabel.text = if (com.cipher.Tr.lang(this) == "en") txt else txt.replace('.', ',')
+    zoomLabel.removeCallbacks(hideZoom)
+    zoomLabel.animate().cancel()
+    zoomLabel.alpha = 1f
+    zoomLabel.postDelayed(hideZoom, 1200)
+  }
+
   private fun textButton(label: String, onClick: () -> Unit) = TextView(this).apply {
     text = label
     setTextColor(Color.WHITE)
@@ -115,7 +163,8 @@ class PhotoCaptureActivity : AppCompatActivity() {
       capture = ic
       try {
         provider.unbindAll()
-        provider.bindToLifecycle(this, if (back) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA, pv, ic)
+        zoom = 1f
+        camera = provider.bindToLifecycle(this, if (back) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA, pv, ic)
       } catch (e: Exception) {
         if (!back) {
           back = true

@@ -79,6 +79,16 @@ class CallAudioModule(private val ctx: ReactApplicationContext) : ReactContextBa
     if (proximity == null && pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
       proximity = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "thalixcrypt:call").apply { acquire(4 * 60 * 60 * 1000L) }
     }
+    keepScreen(true)
+  }
+
+  // Bildschirm bleibt während des Anrufs an (15.12.: Videoanruf ging nach der Sperrzeit dunkel, Lautsprecher = kein Ohr-Sensor)
+  private fun keepScreen(on: Boolean) {
+    val a = ctx.currentActivity ?: return
+    a.runOnUiThread {
+      if (on) a.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      else a.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
   }
 
   @ReactMethod
@@ -100,6 +110,7 @@ class CallAudioModule(private val ctx: ReactApplicationContext) : ReactContextBa
     audio.mode = AudioManager.MODE_NORMAL
     proximity?.let { if (it.isHeld) it.release() }
     proximity = null
+    keepScreen(false)
   }
 
   @Suppress("DEPRECATION")

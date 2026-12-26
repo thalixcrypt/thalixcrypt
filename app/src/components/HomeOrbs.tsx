@@ -3,12 +3,12 @@
 import React from 'react';
 import {View, Text, StyleSheet, Pressable} from 'react-native';
 import Svg, {Circle, Defs, Ellipse, LinearGradient, Path, RadialGradient, Stop} from 'react-native-svg';
-import {colors, optik} from '../theme/colors';
+import {colors, optik, isGlas} from '../theme/colors';
 
 // Zuhause-Startseite mit runden Knöpfen (User 06.11., Entwurf C docs/entwuerfe/zuhause-sensoren.png):
 // jede Kugel sieht aus wie der Fernbedienungs-Knopf (RemoteGlobe) und folgt der Optik – Dark grau/weiß, sonst bunt mit Neon-Linie.
 
-const DARK = optik === 'dunkel';
+const DARK = optik === 'dunkel' || isGlas;
 const LINE = DARK ? '#F5F5F7' : '#BDFC4D';
 
 // Symbole im 24er-Raster, nur Linien
@@ -28,6 +28,7 @@ export const ORB_ICON = {
   thermo: 'M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z',
   say: 'M3 10v4h3l7 4V6L6 10H3z M16.5 9a4 4 0 0 1 0 6 M19 6.5a7.5 7.5 0 0 1 0 11', // Durchsage (Megafon, 23.11.)
   tpl: 'M5 3h10l4 4v14H5z M15 3v4h4 M8 12h8 M8 16h5', // Vorlagen für Home Assistant (24.11.)
+  pulse: 'M2.5 12h4l2.5-6 3.5 12 2.5-8 2 4h4.5', // Überwachung intern (14.12.)
 };
 export type OrbIcon = keyof typeof ORB_ICON;
 
@@ -35,6 +36,9 @@ let seq = 0;
 export function Orb({icon, size = 64, glow}: {icon: OrbIcon; size?: number; glow?: 'warn' | 'red'}) {
   const id = React.useMemo(() => `orb${++seq}`, []);
   const ring = glow === 'red' ? '#FF3B30' : glow === 'warn' ? '#FF9F43' : null;
+  if (isGlas) {
+    return <GlassTile icon={icon} size={size} ring={ring} />;
+  }
   return (
     <View style={[{width: size, height: size, borderRadius: size / 2}, styles.shadow, ring && {borderWidth: 3, borderColor: ring, boxShadow: `0px 0px 14px ${ring}`}]}>
       <Svg width="100%" height="100%" viewBox="0 0 64 64">
@@ -88,7 +92,35 @@ export function OrbButton({icon, label, info, glow, size = 64, badge, infoWarn, 
   );
 }
 
+// Optik Glas (14.12.): abgerundete Rauchglas-Kachel mit feiner Lichtkante und dünnem Linien-Symbol statt Kugel;
+// kleine Knöpfe (Glocke, Lupe oben) bleiben rund
+function GlassTile({icon, size, ring}: {icon: OrbIcon; size: number; ring: string | null}) {
+  const r = size < 56 ? size / 2 : Math.round(size * 0.3);
+  return (
+    <View
+      style={[
+        styles.tile,
+        {width: size, height: size, borderRadius: r},
+        ring ? {borderColor: ring, boxShadow: `0px 0px 16px ${ring}, inset 0px 1px 0px rgba(255,255,255,0.22)`} : null,
+      ]}>
+      <Svg width={size * 0.5} height={size * 0.5} viewBox="0 0 24 24">
+        <Path d={ORB_ICON[icon]} fill="none" stroke="#E9EDFA" strokeOpacity={0.18} strokeWidth={3.6} strokeLinecap="round" strokeLinejoin="round" />
+        <Path d={ORB_ICON[icon]} fill="none" stroke="#E9EDFA" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
+      </Svg>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  tile: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(185,200,255,0.24)',
+    backgroundColor: 'transparent',
+    backgroundImage: 'linear-gradient(160deg, rgba(255,255,255,0.13) 0%, rgba(120,130,200,0.08) 45%, rgba(20,22,40,0.35) 100%)',
+    boxShadow: 'inset 0px 1px 0px rgba(255,255,255,0.22), 0px 10px 22px rgba(0,0,0,0.45)',
+  },
   shadow: {boxShadow: '0px 6px 14px rgba(0,0,0,0.4)'},
   btn: {width: '25%', alignItems: 'center', paddingHorizontal: 2},
   label: {color: colors.textPrimary, fontSize: 12.5, fontWeight: '800', marginTop: 7, textAlign: 'center'},

@@ -36,9 +36,7 @@ export default function ShareScreen({route, navigation}: Props) {
   const main = real(secret ? secretChats : openChats);
   const extra = secret ? real(openChats) : [];
   const all = [...main, ...extra];
-  const groups = main.filter(c => c.groupId);
-  const people = main.filter(c => !c.groupId);
-  const others = [...extra.filter(c => c.groupId), ...extra.filter(c => !c.groupId)];
+  // 09.12. (User): Gruppen und Personen gemischt, zuletzt benutzte zuerst (Listen kommen schon nach Zeit sortiert)
   const [picked, setPicked] = useState<string[]>([]);
   const [caption, setCaption] = useState(share.text ?? '');
   const [busy, setBusy] = useState(false);
@@ -178,12 +176,6 @@ export default function ShareScreen({route, navigation}: Props) {
             </View>
           ) : null}
           {all.length === 0 ? <Text style={[styles.section, styles.empty]}>{t('Hier gibt es noch keine Chats.')}</Text> : null}
-          {groups.length ? <Text style={styles.section}>{secret ? t('GEHEIME GRUPPEN') : t('GRUPPEN')}</Text> : null}
-          {groups.map(row)}
-          {people.length ? <Text style={styles.section}>{secret ? t('GEHEIME CHATS') : 'CHATS'}</Text> : null}
-          {people.map(row)}
-          {others.length ? <Text style={styles.section}>{t('OFFENE CHATS')}</Text> : null}
-          {others.map(row)}
           {!secret && (
             <Pressable
               style={({pressed}) => [styles.row, styles.secretRow, pressed && styles.pressed]}
@@ -196,6 +188,10 @@ export default function ShareScreen({route, navigation}: Props) {
               <Text style={styles.pinHint}>PIN</Text>
             </Pressable>
           )}
+          {main.length ? <Text style={styles.section}>{secret ? t('GEHEIME CHATS') : t('ZULETZT')}</Text> : null}
+          {main.map(row)}
+          {extra.length ? <Text style={styles.section}>{t('OFFENE CHATS')}</Text> : null}
+          {extra.map(row)}
         </ScrollView>
         <View style={[styles.foot, {paddingBottom: insets.bottom + 12}]}>
           <TextInput
@@ -258,7 +254,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  secretRow: {marginTop: 8, borderColor: colors.secretAccent + '55'},
+  secretRow: {marginTop: 4, borderColor: colors.secretAccent + '55'},
   lock: {width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.secretAccent},
   pinHint: {color: colors.secretAccent, fontSize: 12, fontWeight: '800'},
   foot: {flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 16, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border},

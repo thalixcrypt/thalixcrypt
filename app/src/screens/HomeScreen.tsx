@@ -1,34 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // © 2026 thalixcrypt
 import React, {useEffect, useRef, useState} from 'react';
-import {View, Text, TextInput, StyleSheet, ScrollView, Pressable, Modal, Switch, RefreshControl, BackHandler, Linking, Platform} from 'react-native';
+import {View, Text, TextInput, StyleSheet, ScrollView, Pressable, Modal, Switch, RefreshControl, BackHandler, Platform, Animated, Easing, Vibration, AppState as RNAppState} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useIsFocused, useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import type {RootStackParamList} from '../navigation/types';
-import {colors} from '../theme/colors';
+import {colors, isGlas} from '../theme/colors';
 import {HouseIcon} from '../components/icons';
 import {t, dateLocale, decimal} from '../lib/i18n';
 import ThemeBg from '../components/ThemeBg';
 import {BOTTOM_NAV_SPACE} from '../components/BottomNav';
 import {useAppState} from '../state/AppState';
-import {useHome, forgetHomeBot, homeBotAge, setHomeBot, setHomeHidden, setHomeScan, setHomePeople, clearHomeNotice, clearHomeErr, famPending, markNotesSeen, unseenNotes, unseenUpd, markUpdSeen, sayPendingOut, type HomePerson} from '../home/homeStore';
+import {useHome, forgetHomeBot, homeBotAge, setHomeBot, setHomeHidden, setHomeScan, setHomePeople, clearHomeNotice, clearHomeErr, famPending, markNotesSeen, unseenNotes, unseenUpd, activeWarns, markWarnRead, markUpdSeen, sayPendingOut, monChange, monResend, type HomePerson} from '../home/homeStore';
+import {MonitorPage, MonPickSheet, monProblems} from '../components/HomeMonitor';
 import {HOME_NAME} from '../components/HomeInviteCard';
 import {askConfirm} from '../components/ConfirmSheet';
 import {RemoteSheet} from '../components/HomeRemote';
 import type {HaCmd, HaItem, HaNetDev, ScanItem, ScanResult} from '../home/haModel';
 import {ArmShield, RulesPage} from '../components/HomeRules';
 import HelpPill from '../components/HelpPill';
-import {NotesPage} from '../components/HomeNotes';
+import {HomeWarnCard, NotesPage} from '../components/HomeNotes';
 import {Orb, OrbButton} from '../components/HomeOrbs';
 import {RadioSheet, SayCard, SaySheet} from '../components/HomeSay';
 import {TemplatesSheet} from '../components/HomeTemplates';
 import type {RadioSet} from '../home/haSay';
 import {ServerPulse} from '../components/ServerPulse';
 import {navRef} from '../navigation/navRef';
-import {GUIDE_URL} from './HomePairScreen';
-import {openHelp} from '../lib/help';
+import {openGuide, openHelp} from '../lib/help';
 import {isSupport} from '../lib/support';
+import NotifCard from '../components/NotifCard';
 import AuthLostCard from '../components/AuthLostCard';
+import {getUserCount} from '../state/serverApi';
+import {formatCount} from '../components/UserCountButton';
 
 // Zuhause (01.11., User-Entwurf docs/entwuerfe/zuhause-start.png): Steuerung über den Home-Assistant-Bot-Kontakt.
 // Seit 02.11. mit Kategorien (docs/entwuerfe/zuhause-kategorien.png): Startseite mit Warnungen, „Zu Hause“ und je einer
@@ -40,15 +43,19 @@ type Cat = 'switch' | 'opening' | 'climate' | 'media' | 'net' | 'alarm';
 const srcLabel = (s?: string) => (s ? (s.split('···').pop() as string).trim() : s);
 const ago = (ms: number) => {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
-  return s < 60 ? t('vor {n} s', {n: s}) : t('vor {n} Min.', {n: Math.round(s / 60)});
+  // geschützte Leerzeichen: „vor 0 s“ bricht nur als Ganzes um, nie „s“ allein in der nächsten Zeile
+  const txt = s < 60 ? t('vor {n} s', {n: s}) : t('vor {n} Min.', {n: Math.round(s / 60)});
+  return txt.replace(/ /g, ' ');
 };
+
+let lastHumans: number | null = null; // bleibt beim Wechsel der Seiten erhalten
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const focused = useIsFocused();
   const {openChats, messenger, username, nameOf} = useAppState();
   const homeAll = useHome();
-  const {bot, st, got, hidden, scan, scanAt, people, net: netDevs, rules, rc, offer, keyChanged, fam, welcome, gone, notes, say, sayOut, err} = homeAll;
+  const {bot, st, got, hidden, scan, scanAt, people, net: netDevs, rules, rc, offer, keyChanged, fam, welcome, gone, notes, say, sayOut, err, mon} = homeAll;
   const unseen = unseenNotes(homeAll);
   const updN = unseenUpd(homeAll); // neue Updates (Pi-hole, FRITZ!OS) → Zahl auf Netzwerk, weg sobald die Netzwerk-Seite offen war (01.12.)
   const navigation = useNavigation();
@@ -59,6 +66,8 @@ export default function HomeScreen() {
   const [sayOpen, setSayOpen] = useState(false); // Durchsage (23.11.)
   const [sayHidden, setSayHidden] = useState<string[]>([]); // fertige Durchsagen, die ich weggetippt habe
   const [rulesOpen, setRulesOpen] = useState(false); // Seite „Benachrichtigungen“ (03.11.)
+  const [monOpen, setMonOpen] = useState(false); // Überwachung intern (14.12.)
+  const [monPick, setMonPick] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false); // Seite „Meldungen“ (19.11., Glocke oben)
   const [netSheet, setNetSheet] = useState<'block' | 'people' | null>(null); // FRITZ!Box-Listen (02.11.)
   const [scanOpen, setScanOpen] = useState(0); // Zeitpunkt des Starts, 0 = zu
@@ -69,11 +78,14 @@ export default function HomeScreen() {
   const [, tick] = useState(0);
 
   const firstAsk = useRef(0); // erste Frage seit der letzten Antwort (die App fragt alle 20 s – sonst flackert „keine Antwort“)
+  const lastAsk = useRef(0);
   const ask = () => {
     if (bot) {
-      if (firstAsk.current <= got) {
+      // vorige Frage älter als 30 s = die App lag im Hintergrund (iPhone) → neuer Anfang, sonst kurz „antwortet nicht“ beim Öffnen (10.12.)
+      if (firstAsk.current <= got || Date.now() - lastAsk.current > 30e3) {
         firstAsk.current = Date.now();
       }
+      lastAsk.current = Date.now();
       setAsked(Date.now());
       messenger.sendHome(bot, people.length ? {t: 'ha-req', p: people.map(x => x.id)} : {t: 'ha-req'});
     }
@@ -124,17 +136,43 @@ export default function HomeScreen() {
   };
   // Android-Zurück: aus einer Kategorie bzw. den Benachrichtigungen erst zur Startseite
   useEffect(() => {
-    if ((!cat && !rulesOpen && !notesOpen) || !focused) {
+    if ((!cat && !rulesOpen && !notesOpen && !monOpen) || !focused) {
       return;
     }
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       setCat(null);
+      setMonOpen(false);
       setRulesOpen(false);
       setNotesOpen(false);
       return true;
     });
     return () => sub.remove();
-  }, [cat, rulesOpen, notesOpen, focused]);
+  }, [cat, rulesOpen, notesOpen, monOpen, focused]);
+  // Überwachung intern (14.12.): bei jedem Öffnen fragen (Nachhol-Weg), solange die Seite offen ist jede Minute (der Bot schickt
+  // dann 5 Min. lang jeden neuen Stand); eigene Änderung, die der Stand noch nicht zeigt, erneut schicken (max. 3)
+  useEffect(() => {
+    if (!focused || !bot || !canControl) {
+      return;
+    }
+    const ask = () => {
+      const p = monResend();
+      messenger.sendHome(bot, p ? {t: 'ha-mon-set', s: p} : {t: 'ha-mon-req'});
+    };
+    ask();
+    if (!monOpen) {
+      return;
+    }
+    const id = setInterval(ask, 60e3);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focused, bot, monOpen, canControl]);
+  const monSet = (ch: Parameters<typeof monChange>[0]) => {
+    const s = monChange(ch);
+    if (s && bot) {
+      messenger.sendHome(bot, {t: 'ha-mon-set', s});
+    }
+  };
+  const monBad = monProblems(mon);
   // Meldungen (19.11.): bei jedem Öffnen fragen (Nachhol-Weg); solange die Liste offen ist, gilt alles als gesehen
   useEffect(() => {
     if (focused && bot) {
@@ -246,9 +284,12 @@ export default function HomeScreen() {
     askRef.current();
     const iv = setInterval(() => askRef.current(), 20000);
     const clock = setInterval(() => tick(x => x + 1), 5000); // „vor … s“ aktuell halten
+    // zurück aus dem Hintergrund: sofort neu fragen, die Wartezeit beginnt jetzt
+    const sub = RNAppState.addEventListener('change', s => s === 'active' && askRef.current());
     return () => {
       clearInterval(iv);
       clearInterval(clock);
+      sub.remove();
     };
   }, [focused, bot]);
 
@@ -297,7 +338,7 @@ export default function HomeScreen() {
   const armItem = all.find(i => i.k === 'thx'); // Alarmanlage des Add-ons (03.11.), Knopf ganz oben
   const climate = [...by('climate'), ...by('weather')];
   const sel = items.find(i => i.id === sheet) ?? null;
-  const waiting = !!bot && asked > got && Date.now() - firstAsk.current > 8000;
+  const waiting = !!bot && asked > got && Date.now() - firstAsk.current > 8000 && Date.now() - lastAsk.current < 30e3; // alte Frage aus der Zeit im Hintergrund zählt nicht
   // Fehlerhinweise (24.11., Entwurf docs/entwuerfe/zuhause-fehlerhinweise.png): ha = Add-on erreicht Home Assistant nicht,
   // cmd/deny = Befehl ging nicht (20 s sichtbar)
   const haDown = err?.e === 'ha' && Date.now() - err.at < 90e3;
@@ -331,9 +372,42 @@ export default function HomeScreen() {
     </View>
   ) : null;
 
+  // muss vor dem „if (!bot) return“ stehen: sonst stürzt die Seite ab, sobald ein Zuhause dazukommt (04.12.)
+  useEffect(() => {
+    if (cat === 'net' && focused && updN) {
+      markUpdSeen();
+    }
+  }, [cat, focused, updN]);
+
   // Noch kein Bot bekannt (das Add-on meldet sich normalerweise selbst) → Kontakt wählen
+  // Zahl der Menschen (ohne Bots/Zuhause-Konten) rechts neben „verbunden“, ohne Erklärung (User 05.12.); neu beim Öffnen von Zuhause
+  const [humans, setHumans] = useState<number | null>(lastHumans);
+  const [orbW, setOrbW] = useState(0);
+  useEffect(() => {
+    if (!focused) {
+      return;
+    }
+    let alive = true;
+    const load = () =>
+      getUserCount().then(r => {
+        if (r.ok && alive && typeof r.data.humans === 'number') {
+          lastHumans = r.data.humans;
+          setHumans(r.data.humans);
+        }
+      });
+    load();
+    // Zuhause bleibt oft dauerhaft offen (Fernbedienung) → auch beim Zurückkommen + alle 30 Min.
+    const sub = RNAppState.addEventListener('change', s => s === 'active' && load());
+    const iv = setInterval(() => RNAppState.currentState === 'active' && load(), 30 * 60000);
+    return () => {
+      alive = false;
+      sub.remove();
+      clearInterval(iv);
+    };
+  }, [focused]);
+
   if (!bot) {
-    // wer sich als Zuhause meldet, steht oben (Fable-Prüfung 18.11.: wird erst durch diesen Tipp der Bot)
+    // wer sich als Zuhause meldet, steht oben (Sicherheitsprüfung 18.11.: wird erst durch diesen Tipp der Bot)
     const isOffer = (c: {partner?: string}) => !!offer && c.partner?.toLowerCase() === offer.toLowerCase();
     const people = openChats.filter(c => !c.groupId && c.partner && !isSupport(c.partner)).sort((a, b) => Number(isOffer(b)) - Number(isOffer(a)));
     return (
@@ -355,7 +429,8 @@ export default function HomeScreen() {
             <HouseIcon size={40} color={colors.accentText} />
             <Text style={styles.emptyHead}>{t('Verbinde dein Home Assistant')}</Text>
             <Text style={styles.emptyText}>{t('Dauert 2 Minuten. Die Anleitung führt dich Schritt für Schritt.')}</Text>
-            <Pressable style={({pressed}) => [styles.pairBtn, pressed && styles.pressed]} onPress={() => Linking.openURL(GUIDE_URL)}>
+            {/* 07.12. (User: „Die Kopplung muss mit unserem Bild beginnen“): erst die Bildanleitung, mit „Zurück zur App“ */}
+            <Pressable style={({pressed}) => [styles.pairBtn, pressed && styles.pressed]} onPress={() => openGuide('zuhause')}>
               <Text style={styles.pairBtnText}>{t('Anleitung öffnen')}</Text>
             </Pressable>
             <Pressable style={({pressed}) => [styles.pairBtn2, pressed && styles.pressed]} onPress={() => navRef.isReady() && navRef.navigate('HomePair')}>
@@ -433,11 +508,6 @@ export default function HomeScreen() {
   const hasRc = !!rc && Object.keys(rc.devs).length > 0;
   const netInfo = srv?.st === 'off' ? t('Server nicht erreichbar') : inet ? (inet.st === 'on' ? t('Internet ok') : t('Internet weg')) : pihole ? (pihole.bad ? t('Pi-hole antwortet nicht') : t('Pi-hole an')) : undefined;
   const netBad = srv?.st === 'off' || (!!inet && inet.st !== 'on') || !!pihole?.bad;
-  useEffect(() => {
-    if (cat === 'net' && focused && updN) {
-      markUpdSeen();
-    }
-  }, [cat, focused, updN]);
   const startScan = () => {
     setHomeScan(bot, null);
     setScanOpen(Date.now());
@@ -574,13 +644,15 @@ export default function HomeScreen() {
         </View>
       ) : null}
       {upd ? (
-        <Pressable delayLongPress={2000} onLongPress={() => cmd({d: 'update', sv: 'install', e: upd.id})} style={({pressed}) => [styles.card, styles.row, styles.updRow, pressed && styles.pressed]}>
-          <Text style={styles.rowIcon}>⬆️</Text>
-          <View style={{flex: 1}}>
-            <Text style={styles.rowTitle}>{t('FRITZ!OS {v} verfügbar', {v: upd.v || ''})}</Text>
-            <Text style={styles.tileSub}>{t('2 Sekunden halten = jetzt aktualisieren · Internet ca. 5 Min. weg')}</Text>
-          </View>
-        </Pressable>
+        <HoldCard
+          color="#ECFF00"
+          icon="⬆️"
+          title={t('FRITZ!OS {v} verfügbar', {v: upd.v || ''})}
+          sub={t('2 Sekunden halten = jetzt aktualisieren · Internet ca. 5 Min. weg')}
+          done={t('Update gestartet')}
+          doneSub={t('Internet ist ca. 5 Min. weg')}
+          onFire={() => cmd({d: 'update', sv: 'install', e: upd.id})}
+        />
       ) : null}
       {net
         .filter(i => i.k === 'pihole')
@@ -628,13 +700,15 @@ export default function HomeScreen() {
         </Pressable>
       ) : null}
       {restart ? (
-        <Pressable delayLongPress={2000} onLongPress={() => cmd({d: 'button', sv: 'press', e: restart.id})} style={({pressed}) => [styles.card, styles.row, styles.redRow, pressed && styles.pressed]}>
-          <Text style={[styles.rowIcon, styles.red]}>⟳</Text>
-          <View style={{flex: 1}}>
-            <Text style={[styles.rowTitle, styles.red]}>{t('FRITZ!Box neu starten')}</Text>
-            <Text style={styles.tileSub}>{t('2 Sekunden halten · Internet ist ca. 3 Min. weg')}</Text>
-          </View>
-        </Pressable>
+        <HoldCard
+          color="#ff6b5b"
+          icon="⟳"
+          title={t('FRITZ!Box neu starten')}
+          sub={t('2 Sekunden halten · Internet ist ca. 3 Min. weg')}
+          done={t('Neustart ausgelöst')}
+          doneSub={t('Internet ist ca. 3 Min. weg')}
+          onFire={() => cmd({d: 'button', sv: 'press', e: restart.id})}
+        />
       ) : null}
     </>
   );
@@ -697,11 +771,22 @@ export default function HomeScreen() {
     <View style={[styles.container, {paddingTop: insets.top + 10}]}>
       <ThemeBg />
       <ScrollView
-        key={notesOpen ? 'notes' : rulesOpen ? 'rules' : curCat?.k ?? 'start'}
+        key={monOpen ? 'mon' : notesOpen ? 'notes' : rulesOpen ? 'rules' : curCat?.k ?? 'start'}
         contentContainerStyle={{paddingHorizontal: 14, paddingBottom: BOTTOM_NAV_SPACE + insets.bottom + 10}}
         refreshControl={<RefreshControl refreshing={false} onRefresh={rulesOpen ? askRules : ask} tintColor={colors.neonGreen} />}>
         <AuthLostCard style={styles.authLost} onLoggedOut={() => (navigation as {reset: (s: object) => void}).reset({index: 0, routes: [{name: 'Onboarding'}]})} />
-        {notesOpen && !rulesOpen ? (
+        <NotifCard style={styles.authLost} />
+        {monOpen ? (
+          <>
+            <Pressable style={styles.catHead} onPress={() => setMonOpen(false)} hitSlop={8} accessibilityLabel={t('Zurück')}>
+              <Text style={styles.back}>‹</Text>
+              <Text style={[styles.title, styles.catTitle]} numberOfLines={1}>
+                {t('Überwachung')}
+              </Text>
+            </Pressable>
+            <MonitorPage v={mon} onPick={() => setMonPick(true)} />
+          </>
+        ) : notesOpen && !rulesOpen ? (
           <>
             <Pressable style={styles.catHead} onPress={() => setNotesOpen(false)} hitSlop={8} accessibilityLabel={t('Zurück')}>
               <Text style={styles.back}>‹</Text>
@@ -720,7 +805,7 @@ export default function HomeScreen() {
               </Text>
             </Pressable>
             <HelpPill guide="alarm" style={styles.helpLeft} />
-            <RulesPage view={rules} me={username.toLowerCase()} nameOf={nameOf} doors={doors} onSave={r => bot && messenger.sendHome(bot, {t: 'ha-rules-set', rules: r})} />
+            <RulesPage view={rules} me={username.toLowerCase()} nameOf={nameOf} doors={doors} motions={openings.filter(i => i.k === 'motion')} onSave={(r, ac) => bot && messenger.sendHome(bot, {t: 'ha-rules-set', rules: r, ...(ac ? {ac} : {})})} />
           </>
         ) : curCat ? (
           <>
@@ -749,24 +834,28 @@ export default function HomeScreen() {
             {/* Startseite mit runden Knöpfen (User 06.11., Entwurf C docs/entwuerfe/zuhause-sensoren.png; Fernbedienung und Netzwerk getauscht) */}
             <View style={styles.headRow}>
               <Text style={[styles.title, {paddingHorizontal: 2, flex: 1}]}>{t('Zuhause')}</Text>
-              <Pressable hitSlop={8} accessibilityLabel={t('Meldungen')} onPress={() => setNotesOpen(true)} style={({pressed}) => [styles.searchOrb, {marginRight: 10}, pressed && styles.pressed]}>
-                <Orb icon="bell" size={44} />
-                {unseen ? (
-                  <View style={styles.bellBadge}>
-                    <Text style={styles.bellBadgeText}>{unseen > 99 ? '99+' : unseen}</Text>
-                  </View>
-                ) : null}
-              </Pressable>
-              {isOwner ? (
-                <Pressable hitSlop={8} accessibilityLabel={t('Familie')} onPress={() => navigation.navigate('HomeFamily' as never)} style={({pressed}) => [styles.searchOrb, {marginRight: 10}, pressed && styles.pressed]}>
-                  <Orb icon="people" size={44} />
+              <View style={styles.orbGroup} onLayout={e => setOrbW(e.nativeEvent.layout.width)}>
+                <Pressable hitSlop={8} accessibilityLabel={t('Meldungen')} onPress={() => setNotesOpen(true)} style={({pressed}) => [styles.searchOrb, {marginRight: 10}, pressed && styles.pressed]}>
+                  <Orb icon="bell" size={44} />
+                  {unseen ? (
+                    <View style={styles.bellBadge}>
+                      <Text style={styles.bellBadgeText}>{unseen > 99 ? '99+' : unseen}</Text>
+                    </View>
+                  ) : null}
                 </Pressable>
-              ) : null}
-              {canControl ? <Pressable hitSlop={8} accessibilityLabel={t('Geräte im Haus suchen')} onPress={startScan} style={({pressed}) => [styles.searchOrb, pressed && styles.pressed]}>
-                <Orb icon="search" size={44} />
-              </Pressable> : null}
+                {isOwner ? (
+                  <Pressable hitSlop={8} accessibilityLabel={t('Familie')} onPress={() => navigation.navigate('HomeFamily' as never)} style={({pressed}) => [styles.searchOrb, {marginRight: 10}, pressed && styles.pressed]}>
+                    <Orb icon="people" size={44} />
+                  </Pressable>
+                ) : null}
+                {canControl ? <Pressable hitSlop={8} accessibilityLabel={t('Geräte im Haus suchen')} onPress={startScan} style={({pressed}) => [styles.searchOrb, pressed && styles.pressed]}>
+                  <Orb icon="search" size={44} />
+                </Pressable> : null}
+                {/* Zahl der Menschen ohne Beschriftung, mittig unter den Kugeln (User 05.12.) */}
+                {humans !== null ? <Text style={styles.humans}>{formatCount(humans)}</Text> : null}
+              </View>
             </View>
-            <View style={styles.conn}>
+            <View style={[styles.conn, humans !== null && orbW ? {paddingRight: orbW + 8} : null]}>
               <View style={[styles.connDot, {backgroundColor: waiting || haDown ? colors.warning : colors.neonGreen}]} />
               <Text style={[styles.connText, {color: waiting || haDown ? colors.warning : colors.accentText}]}>
                 {haDown
@@ -855,6 +944,9 @@ export default function HomeScreen() {
                     </View>
                   ))
               : null}
+            {activeWarns(homeAll).map(x => (
+              <HomeWarnCard key={x.id} x={x} onRead={() => markWarnRead(x.id)} />
+            ))}
             {sayS && canControl ? (
               <SayCard
                 s={sayS}
@@ -884,7 +976,7 @@ export default function HomeScreen() {
                 ) : (
                   <View style={{flex: 1}} />
                 )}
-                {armItem ? <ArmShield item={armItem} openNow={openNow} me={username.toLowerCase()} nameOf={nameOf} onArm={on => bot && messenger.sendHome(bot, {t: 'ha-arm', on})} readOnly={!canControl} /> : null}
+                {armItem ? <ArmShield item={armItem} openNow={openNow} me={username.toLowerCase()} nameOf={nameOf} onArm={(on, m) => bot && messenger.sendHome(bot, {t: 'ha-arm', on, ...(m ? {m} : {})})} readOnly={!canControl} /> : null}
               </View>
             ) : null}
 
@@ -905,7 +997,7 @@ export default function HomeScreen() {
               </Pressable>
             ))}
 
-            {windows.length || doors.length || motions.length || waters.length || alarm.length ? (
+            {windows.length || doors.length || motions.length || waters.length || alarm.length || (mon && canControl) ? (
               <>
                 <Text style={styles.sec}>{t('SICHERHEIT')}</Text>
                 <View style={styles.orbRow}>
@@ -923,6 +1015,9 @@ export default function HomeScreen() {
                   ) : null}
                   {alarm.length && canControl ? (
                     <OrbButton icon="alarm" label={t('Alarmanlage')} info={cats.find(c => c.k === 'alarm')?.sub} glow={cats.find(c => c.k === 'alarm')?.warn ? 'red' : undefined} onPress={() => setCat('alarm')} />
+                  ) : null}
+                  {mon && canControl ? (
+                    <OrbButton icon="pulse" label={t('Überwachung')} info={monBad ? t('{n} weg', {n: monBad}) : t('alles ok')} glow={monBad ? 'red' : undefined} badge={monBad || undefined} onPress={() => setMonOpen(true)} />
                   ) : null}
                 </View>
               </>
@@ -946,7 +1041,7 @@ export default function HomeScreen() {
               </>
             ) : null}
 
-            <View style={styles.smallRow}>
+            <View style={[styles.smallRow, isGlas && styles.smallRowGlas]}>
               {people.length || fritz.length ? (
                 <Pressable style={({pressed}) => [styles.smallBtn, pressed && styles.pressed]} onPress={() => openNet('people')}>
                   <Orb icon="people" size={36} />
@@ -1017,6 +1112,7 @@ export default function HomeScreen() {
       </Modal>
 
       <SaySheet open={sayOpen} radios={radiosShown} bottom={insets.bottom} onClose={() => setSayOpen(false)} onSend={sendSay} onManage={() => (setSayOpen(false), setTimeout(() => setRadioOpen(true), 450))} />
+      <MonPickSheet v={mon} open={monPick} onClose={() => setMonPick(false)} onSet={monSet} />
       <TemplatesSheet open={tplOpen} bottom={insets.bottom} onClose={() => setTplOpen(false)} />
       <RadioSheet open={radioOpen} radios={radiosShown} bottom={insets.bottom} onClose={() => setRadioOpen(false)} onSet={setRadio} />
       {rc ? (
@@ -1168,7 +1264,7 @@ function ScanSheet({started, scan, bottom, onAdd}: {started: number; scan: ScanR
 }
 
 // Erklärung für Geräte, die man in Home Assistant selbst einrichtet (02.11., Entwurf docs/entwuerfe/tuya-hinweis.png)
-function helpText(i: ScanItem): {intro: string; steps: string[]} {
+export function helpText(i: ScanItem): {intro: string; steps: string[]} {
   const done = t('Fertig – das Gerät erscheint hier unter „Zuhause“.');
   const open = t('Home Assistant im Browser öffnen → Einstellungen → Geräte & Dienste.');
   if (i.help === 'tuya') {
@@ -1274,6 +1370,63 @@ function InetCard({item: i}: {item: HaItem}) {
 
 // Pi-hole (02.11., Entwurf docs/entwuerfe/zuhause-pihole.png)
 const n0 = (x?: number) => (x === undefined ? '–' : x.toLocaleString(dateLocale()));
+// Gefährliche Knöpfe (FRITZ!Box neu starten/aktualisieren): 2 s halten, Karte füllt sich und zählt herunter,
+// danach „✓ … ausgelöst“ für 3 Minuten. Früher loslassen = nichts passiert.
+const HOLD_MS = 2000;
+function HoldCard({color, icon, title, sub, done, doneSub, onFire}: {color: string; icon: string; title: string; sub: string; done: string; doneSub: string; onFire: () => void}) {
+  const fill = useRef(new Animated.Value(0)).current;
+  const [left, setLeft] = useState(0);
+  const [firedAt, setFiredAt] = useState(0);
+  const tick = useRef<ReturnType<typeof setInterval> | null>(null);
+  const t0 = useRef(0);
+  const fired = firedAt > 0 && Date.now() - firedAt < 180000;
+  useEffect(() => {
+    if (!firedAt) return;
+    const id = setTimeout(() => setFiredAt(0), 180000);
+    return () => clearTimeout(id);
+  }, [firedAt]);
+  useEffect(() => () => {
+    if (tick.current) clearInterval(tick.current);
+  }, []);
+  const stopTick = () => {
+    if (tick.current) clearInterval(tick.current);
+    tick.current = null;
+    setLeft(0);
+  };
+  const start = () => {
+    if (fired) return;
+    t0.current = Date.now();
+    setLeft(2);
+    tick.current = setInterval(() => setLeft(Math.max(1, Math.ceil((HOLD_MS - (Date.now() - t0.current)) / 1000))), 100);
+    Vibration.vibrate(15);
+    Animated.timing(fill, {toValue: 1, duration: HOLD_MS, easing: Easing.linear, useNativeDriver: false}).start(({finished}) => {
+      if (!finished) return;
+      stopTick();
+      Vibration.vibrate(80);
+      setFiredAt(Date.now());
+      onFire();
+      Animated.timing(fill, {toValue: 0, duration: 400, delay: 600, useNativeDriver: false}).start();
+    });
+  };
+  const cancel = () => {
+    if (!tick.current) return;
+    stopTick();
+    fill.stopAnimation();
+    Animated.timing(fill, {toValue: 0, duration: 200, useNativeDriver: false}).start();
+  };
+  const width = fill.interpolate({inputRange: [0, 1], outputRange: ['0%', '100%']});
+  return (
+    <Pressable onPressIn={start} onPressOut={cancel} disabled={fired} style={[styles.card, styles.row, {borderColor: color, borderWidth: 1.5, overflow: 'hidden'}]}>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, {width, backgroundColor: color + '40'}]} />
+      <Text style={[styles.rowIcon, {color}]}>{fired ? '✓' : icon}</Text>
+      <View style={{flex: 1}}>
+        <Text style={[styles.rowTitle, {color}]}>{fired ? done : left ? t('Halten … {n}', {n: left}) : title}</Text>
+        <Text style={styles.tileSub}>{fired ? doneSub : sub}</Text>
+      </View>
+    </Pressable>
+  );
+}
+
 function PiholeCard({item: i, onCmd, onHide}: {item: HaItem; onCmd: (c: HaCmd) => void; onHide: () => void}) {
   const on = i.st === 'on';
   if (i.bad) {
@@ -1591,13 +1744,16 @@ const styles = StyleSheet.create({
   alertRed: {backgroundColor: 'rgba(255,59,48,0.14)', borderColor: '#FF3B30'},
   orbRow: {flexDirection: 'row', flexWrap: 'wrap', rowGap: 14},
   smallRow: {flexDirection: 'row', justifyContent: 'center', gap: 22, marginTop: 20, flexWrap: 'wrap'},
+  smallRowGlas: {backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, borderRadius: 22, paddingVertical: 12, paddingHorizontal: 10, rowGap: 14, boxShadow: 'inset 0px 1px 0px rgba(255,255,255,0.10)'},
   smallBtn: {flexDirection: 'row', alignItems: 'center', gap: 9, maxWidth: '48%'},
   smallLab: {color: colors.textPrimary, fontSize: 13, fontWeight: '800'},
   smallInfo: {color: colors.textSecondary, fontSize: 11},
   rcGlobe: {marginTop: 8, marginRight: 2, borderRadius: 26, boxShadow: '0px 6px 16px rgba(0,0,0,0.45)'},
   conn: {flexDirection: 'row', alignItems: 'center', marginHorizontal: 2, marginBottom: 12},
   connDot: {width: 7, height: 7, borderRadius: 4, marginRight: 6},
-  connText: {fontSize: 12.5, fontWeight: '600'},
+  connText: {fontSize: 12.5, fontWeight: '600', flexShrink: 1},
+  orbGroup: {flexDirection: 'row', alignItems: 'center'},
+  humans: {position: 'absolute', top: '100%', left: 0, right: 0, marginTop: 4, textAlign: 'center', color: colors.textSecondary, fontSize: 12.5, fontWeight: '600', fontVariant: ['tabular-nums']},
   sec: {color: colors.textSecondary, fontSize: 11.5, fontWeight: '800', letterSpacing: 1.4, marginTop: 16, marginBottom: 7, marginHorizontal: 2},
   alert: {backgroundColor: 'rgba(255,138,31,0.12)', borderWidth: 1.5, borderColor: '#FF8A1F', borderRadius: 16, paddingVertical: 10, paddingHorizontal: 12, marginBottom: 6},
   alertText: {color: colors.textPrimary, fontSize: 14},

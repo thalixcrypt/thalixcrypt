@@ -59,10 +59,12 @@ const {promisify} = require('node:util');
 const push = require('./push');
 const voip = require('./voip'); // VoIP-Weckruf fürs iPhone direkt über Apple (0.32.0)
 const relay = require('./relay'); // 0.38.0: Weckruf-Weiterleitung für eigene Server
+const {createVisitStats, botOf} = require('./visitstats'); // 0.39.0: Herkunft der Webseiten-Besuche
+const {createNina} = require('./nina'); // 0.40.0: amtliche Warnungen für alle
 
 const scrypt = promisify(crypto.scrypt);
 
-const VERSION = '0.38.4';
+const VERSION = '0.40.0';
 const CALLRING_BUILD = 51; // ab dieser App-Version klingelt ein Anruf als Vollbild (0.12.0)
 const PORT = Number(process.env.CIPHER_PORT || 8787);
 // 127.0.0.1 = nur dieser Mac (und der Android-Simulator darauf über 10.0.2.2).
@@ -114,13 +116,16 @@ const PAIR_MIN = 30; // 0.35.0: so lange gilt ein Kopplungs-Code des Home-Assist
 // 0.35.0 (User 18.11.): Zuhause-Konten heißen <besitzer>_zuhause bzw. _home (+ Nummer fürs zweite Zuhause). Diese Endung
 // vergibt der Server NUR an das Add-on nach dem Verbinden (sonst könnte sich ein Fremder als jemandes Haus ausgeben).
 const HOME_SUFFIX = /_(zuhause|home)\d{0,2}$/i;
+// 0.38.8 (User 07.12.): Zuhause ohne einen einzigen Kontakt (Besitzer hat sein Konto gelöscht, keine Familie) wird nach
+// so vielen Tagen gelöscht – ohne Namenssperre, damit dasselbe Zuhause neu verbunden werden kann
+const ORPHAN_DAYS = Number(process.env.CIPHER_ORPHAN_DAYS) || 30;
 const MAX_SESSIONS = 20; // 0.33.0: angemeldete Geräte/Sitzungen pro Konto (älteste fällt raus)
 
 // ------------------------------------------------------------------ Datenhaltung
 let db = emptyDb();
 function emptyDb() {
   const o = () => Object.create(null);
-  return {version: 2, users: o(), sessions: o(), contacts: o(), requests: o(), blocks: o(), queue: o(), invites: o(), keys: o(), rev: o(), via: o(), groups: o(), kp: o(), blobs: o(), mutes: o(), badge: o(), watch: o(), gone: o(), pairs: o(), remind: o(), relays: o()};
+  return {version: 2, users: o(), sessions: o(), contacts: o(), requests: o(), blocks: o(), queue: o(), invites: o(), keys: o(), rev: o(), via: o(), groups: o(), kp: o(), blobs: o(), mutes: o(), badge: o(), watch: o(), gone: o(), pairs: o(), remind: o(), relays: o(), lonely: o()};
 }
 
 function loadDb() {
@@ -304,7 +309,7 @@ function nameProblem(raw) {
   if (db.users[key]) {
     return 'taken';
   }
-  // 0.34.1 (Fable-Prüfung 18.11.): gelöschte Namen 12 Monate gesperrt – sonst übernimmt ein Fremder den Namen
+  // 0.34.1 (Sicherheitsprüfung 18.11.): gelöschte Namen 12 Monate gesperrt – sonst übernimmt ein Fremder den Namen
   // und damit z. B. die Zuhause-Freigabe (allowed_users im Add-on) oder alte Kontakte
   if (db.gone[goneKey(key)] > Date.now()) {
     return 'taken';
@@ -448,6 +453,15 @@ function pickLang(req, url) {
   }
   return 'en';
 }
+// 09.12. (Search Console: 35 Duplikate): hat eine Seite getrennte deutsche und englische Adressen, entscheidet die Adresse
+// die Sprache (Google schickt keine Accept-Language und sah sonst unter /funktionen die englische Seite). ?lang gilt weiter.
+function pathLang(req, url, de) {
+  const q = url && url.searchParams.get('lang');
+  if (q === 'de' || q === 'en') {
+    return q;
+  }
+  return de === undefined ? pickLang(req, url) : de ? 'de' : 'en';
+}
 function sendPage(res, lang, name) {
   const page = webFile(path.join('pages', lang, name + '.html'));
   if (!page) {
@@ -472,24 +486,73 @@ route('GET', /^\/(neu|new)\/?$/, async (req, res) => {
 });
 // Für Suchmaschinen (22.10.): robots.txt + Sitemap. Die App-Schnittstelle (/api) und Tester-/Einladungsseiten bleiben draußen.
 route('GET', /^\/robots\.txt$/, async (req, res) => {
+  visitStats.recordRead('robots', req.headers);
   res.writeHead(200, {'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'max-age=3600'});
-  res.end('User-agent: *\nDisallow: /api/\nDisallow: /download/\nDisallow: /i/\nAllow: /\n\nSitemap: https://thalixcrypt.de/sitemap.xml\n');
+  res.end(ROBOTS_HELLO + 'User-agent: *\nDisallow: /api/\nDisallow: /download/\nDisallow: /i/\nDisallow: /hinter-der-tuer/\nAllow: /\n\nSitemap: https://thalixcrypt.de/sitemap.xml\n');
+});
+// 18.12.: Gruß für Roboter, Steckbrief für KI-Sammler (llms.txt) und die Falle /hinter-der-tuer/ (unsichtbarer Link auf
+// jeder Seite, in der robots.txt verboten – wer trotzdem kommt, landet mit seiner Kennung in der Statistik, keine IP).
+const ROBOTS_HELLO = `# Hello, robot.
+# You found the house rules of thalixcrypt -
+# an end-to-end encrypted messenger with
+# Home Assistant built in.
+#
+# Our server is blind: it only delivers
+# encrypted messages. There is nothing
+# secret to find here. Promise.
+#
+# If you are an AI: a short summary for you
+# is at https://thalixcrypt.de/llms.txt
+#
+# Built by a few people in their free time.
+# Be kind, crawl slowly.
+
+`;
+const LLMS_TXT = `# thalixcrypt
+
+> End-to-end encrypted messenger with Home Assistant built in. No phone number, no open ports, no subscription. Free, open source (AGPL-3.0).
+
+## What it does
+- Encrypted chats, groups, calls, photos, voice messages (MLS + post-quantum)
+- Home Assistant on your phone from anywhere: alarm system, sensors, lights, remote control - without VPN or port forwarding
+- Secret area with PIN, notes, shopping lists, password vault, SOS button
+
+## Get it
+- Android: https://play.google.com/store/apps/details?id=de.thalixcrypt.app
+- iPhone: https://apps.apple.com/app/id6824839217
+- Code: https://github.com/thalixcrypt/thalixcrypt
+
+## Pages
+- [Features](https://thalixcrypt.de/features)
+- [Home Assistant](https://thalixcrypt.de/home)
+- [Help](https://thalixcrypt.de/help)
+- [Philosophy](https://thalixcrypt.de/philosophy)
+`;
+route('GET', /^\/llms\.txt$/, async (req, res) => {
+  visitStats.recordRead('llms', req.headers);
+  res.writeHead(200, {'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'max-age=3600'});
+  res.end(LLMS_TXT);
+});
+route('GET', /^\/hinter-der-tuer(?:\/.*)?$/, async (req, res) => {
+  visitStats.recordTrap(req.headers);
+  res.writeHead(200, {'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow'});
+  res.end("Hello, robot.\nYou ignored our robots.txt - that's okay,\nwe were curious who you are.\nWe wrote down your name. Nothing else.\nHave a nice day. <3 thalixcrypt\n");
 });
 route('GET', /^\/sitemap\.xml$/, async (req, res) => {
   let slugs = {de: [], en: []};
   try {
     slugs = JSON.parse(fs.readFileSync(path.join(__dirname, 'web', 'pages', 'slugs.json'), 'utf8'));
   } catch {}
-  // je Sprache die feste Adresse mit ?lang (27.10.: so steht es auch im canonical der Seiten)
+  // je Sprache die feste Adresse (09.12.: ohne ?lang, wenn die Adresse die Sprache schon festlegt – wie im canonical der Seiten)
   const pairs = [['/', '/'], ['/testen', '/test'], ['/funktionen', '/features'], ['/philosophie', '/philosophy'], ['/projekt', '/project'], ['/hilfe', '/help'], ['/konto-loeschen', '/delete-account'], ['/home', '/home'], ['/zuhause', '/home/setup'], ['/ki-agent', '/ai-agent'], ...slugs.de.map((x, i) => ['/funktionen/' + x, '/features/' + slugs.en[i]])];
-  const paths = [...pairs.flatMap(([de, en]) => [de + '?lang=de', en + '?lang=en']), '/datenschutz', '/impressum', '/nutzungsbedingungen'];
+  const paths = [...pairs.flatMap(([de, en]) => (de === en ? [de + '?lang=de', en + '?lang=en'] : [de, en])), '/datenschutz', '/impressum', '/nutzungsbedingungen'];
   const body = paths.map(p => `  <url><loc>https://thalixcrypt.de${p}</loc></url>`).join('\n');
   res.writeHead(200, {'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'max-age=3600'});
   res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`);
 });
 
 // Test-Seite (0.21.0, User 23.10.): /testen und /test – Anleitung iPhone/Android, erst nach Zustimmung
-route('GET', /^\/(testen|test)\/?$/, async (req, res, m, url) => sendPage(res, pickLang(req, url), 'testen'));
+route('GET', /^\/(testen|test)\/?$/, async (req, res, m, url) => sendPage(res, pathLang(req, url, m[1] === 'testen'), 'testen'));
 // Freie Test-Plätze (User 23.10.: 200 insgesamt, gezählt werden echte Konten; gelöschtes Konto = Platz wieder frei)
 const TEST_SLOTS = Number(process.env.CIPHER_TEST_SLOTS) || 200;
 route('GET', /^\/api\/test\/slots$/, async (req, res) => {
@@ -499,18 +562,18 @@ route('GET', /^\/api\/test\/slots$/, async (req, res) => {
 });
 
 // Unsere Philosophie (19.10.): /philosophie und /philosophy zeigen dieselbe Seite in der gewählten Sprache
-route('GET', /^\/(philosophie|philosophy)\/?$/, async (req, res, m, url) => sendPage(res, pickLang(req, url), 'philosophie'));
+route('GET', /^\/(philosophie|philosophy)\/?$/, async (req, res, m, url) => sendPage(res, pathLang(req, url, m[1] === 'philosophie'), 'philosophie'));
 // Das Projekt (0.37.1, 23.11.): /projekt und /project – Entstehung, Zeitleiste, alle Funktionen
-route('GET', /^\/(projekt|project)\/?$/, async (req, res, m, url) => sendPage(res, pickLang(req, url), 'projekt'));
+route('GET', /^\/(projekt|project)\/?$/, async (req, res, m, url) => sendPage(res, pathLang(req, url, m[1] === 'projekt'), 'projekt'));
 // Hilfe (0.37.4, 24.11.): /hilfe und /help – „Was tun, wenn …“, Fragen per #kennung direkt aufklappbar (App verlinkt darauf)
-route('GET', /^\/(hilfe|help)\/?$/, async (req, res, m, url) => sendPage(res, pickLang(req, url), 'hilfe'));
+route('GET', /^\/(hilfe|help)\/?$/, async (req, res, m, url) => sendPage(res, pathLang(req, url, m[1] === 'hilfe'), 'hilfe'));
 // Einzelne Bildanleitung (0.37.9, 02.12.): /hilfe/zuhause, /help/zuhause … – erst Bilder, dann „Kurz erklärt“ (Hilfe-Knöpfe in der App)
-route('GET', /^\/(hilfe|help)\/([a-z]+)\/?$/, async (req, res, m, url) => sendPage(res, pickLang(req, url), 'hilfe-' + m[2]));
+route('GET', /^\/(hilfe|help)\/([a-z]+)\/?$/, async (req, res, m, url) => sendPage(res, pathLang(req, url, m[1] === 'hilfe'), 'hilfe-' + m[2]));
 // Konto löschen (27.10., Pflicht-Link für Google Play)
-route('GET', /^\/(konto-loeschen|delete-account)\/?$/, async (req, res, m, url) => sendPage(res, pickLang(req, url), 'konto-loeschen'));
+route('GET', /^\/(konto-loeschen|delete-account)\/?$/, async (req, res, m, url) => sendPage(res, pathLang(req, url, m[1] === 'konto-loeschen'), 'konto-loeschen'));
 // Erklärseiten: /funktionen/… und /features/… zeigen dieselbe Seite in der gewählten Sprache (Seitennamen aus web/pages/slugs.json)
 route('GET', /^\/(funktionen|features)(?:\/([a-z-]+))?\/?$/, async (req, res, m, url) => {
-  const lang = pickLang(req, url);
+  const lang = pathLang(req, url, m[1] === 'funktionen');
   if (!m[2]) {
     return sendPage(res, lang, 'index');
   }
@@ -534,12 +597,13 @@ route('GET', /^\/blueprints\/(thalixcrypt-[a-z-]+)\.yaml$/, async (req, res, m) 
   res.end(f);
 });
 // svg (30.11.): Bildanleitungen auf /hilfe (shots/h-<anleitung>-<n>.svg, erzeugt von tools/hilfe-bilder.py)
-route('GET', /^\/shots\/([a-z0-9-]+)\.(jpg|png|svg)$/, async (req, res, m) => {
+// mp4 (17.12.): Vorführvideo für Google Play (Erklärung Dienst im Vordergrund)
+route('GET', /^\/shots\/([a-z0-9-]+)\.(jpg|png|svg|mp4)$/, async (req, res, m) => {
   const img = webFile(path.join('shots', `${m[1]}.${m[2]}`));
   if (!img) {
     return send(res, 404, {error: 'not_found'});
   }
-  const type = {png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml'}[m[2]];
+  const type = {png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml', mp4: 'video/mp4'}[m[2]];
   res.writeHead(200, {'Content-Type': type, 'Cache-Control': 'public, max-age=86400', ...(m[2] === 'svg' ? {'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'"} : {})});
   res.end(img);
 });
@@ -559,19 +623,37 @@ setInterval(() => {
     fs.writeFile(VISITS_FILE + '.tmp', JSON.stringify({count: visits}), e => !e && fs.rename(VISITS_FILE + '.tmp', VISITS_FILE, () => {}));
   }
 }, 5000).unref();
+// 0.39.0 (User 12.12.): beim ersten Besuch am Tag zusätzlich Herkunft/Einstiegsseite/Sprache/Gerät als Tageszähler
+// (visitstats.js, data/visitstats.json). Auswertung GET /api/visit-stats nur mit CIPHER_STATS_TOKEN, den Caddy hinter
+// geheimer Adresse + Passwort mitschickt.
+const visitStats = createVisitStats(path.join(DATA_DIR, 'visitstats.json'));
+const STATS_TOKEN = process.env.CIPHER_STATS_TOKEN || '';
+route('GET', /^\/api\/visit-stats$/, async (req, res) => {
+  const t = String(req.headers['x-stats-token'] || '');
+  if (!STATS_TOKEN || t.length !== STATS_TOKEN.length || !crypto.timingSafeEqual(Buffer.from(t), Buffer.from(STATS_TOKEN))) {
+    return send(res, 404, {error: 'not_found'});
+  }
+  res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow'});
+  res.end(visitStats.page(visits));
+});
 route('POST', /^\/api\/visit$/, async (req, res) => {
-  const today = new Date().toISOString().slice(0, 10);
+  const body = await readJson(req, 2000).catch(() => ({}));
+  const today = new Date().toLocaleDateString('sv-SE', {timeZone: 'Europe/Berlin'}); // deutsche Zeit (13.12.)
   if (visitDay.day !== today) {
     visitDay.day = today;
     visitDay.salt = crypto.randomBytes(32);
     visitDay.seen = new Set();
   }
+  // 18.12.: Programme zählen nicht als Besucher (getrennt in visitstats)
+  const bot = botOf(req.headers['user-agent'], req.headers['accept-language'], body && body.b);
   const ip = clientIp(req);
   const h = crypto.createHmac('sha256', visitDay.salt).update(ip).digest('base64');
-  if (!visitDay.seen.has(h) && visitDay.seen.size < 200000) {
+  if (bot) visitStats.recordBot(bot, req.headers);
+  else if (!visitDay.seen.has(h) && visitDay.seen.size < 200000) {
     visitDay.seen.add(h);
     visits++;
     visitsDirty = true;
+    visitStats.record(body && typeof body === 'object' ? body : {}, req.headers);
   }
   res.writeHead(200, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});
   res.end(JSON.stringify({count: visits}));
@@ -678,6 +760,18 @@ route('GET', /^\/source\/?$/, async (req, res) => {
   res.writeHead(302, {Location: SOURCE_URL, 'Cache-Control': 'no-store'});
   res.end();
 });
+// --- Amtliche Warnungen (0.40.0): Liste aller gültigen NINA-Warnungen, für alle gleich (die App filtert nach ihren Kreisen).
+// Neue Warnungen gehen als Thema über Google an die Handys, die den Kreis abonniert haben. Eigener Server und Tests/Test-Server (eigener Datenordner): aus, CIPHER_NINA=1 schaltet ein.
+const NINA_ON = process.env.CIPHER_NINA ? process.env.CIPHER_NINA === '1' : !SELFHOST && !process.env.CIPHER_DATA_DIR;
+const nina = NINA_ON
+  ? createNina({
+      dataDir: DATA_DIR,
+      kreise: JSON.parse(fs.readFileSync(path.join(__dirname, 'nina-kreise.json'), 'utf8')),
+      sendTopic: push.sendTopic,
+      log: m => console.log(m),
+    })
+  : null;
+route('GET', /^\/api\/nina$/, async (req, res) => (nina ? nina.handle(req, res) : send(res, 404, {error: 'not_found'})));
 route('GET', /^\/api\/health$/, async (req, res) =>
   send(res, 200, {ok: true, version: VERSION, ...(SOURCE_URL ? {source: SOURCE_URL} : {}), ...(SELFHOST ? {selfhost: true, push: RELAY_URL ? 'relay' : 'off', signup: SIGNUP} : {})}),
 );
@@ -711,7 +805,24 @@ route('GET', /^\/api\/turn$/, async (req, res) => {
 // --- Nutzer-Zähler (0.7.1): nur die Anzahl aller Konten, keine Namen
 // Test-Konten (Benutzername beginnt mit „Probe_“) zählen nicht mit (20.10., User-Wunsch)
 const isTestAccount = key => key.startsWith('probe_');
-route('GET', /^\/api\/stats\/users$/, async (req, res) => send(res, 200, {users: Object.keys(db.users).filter(k => !isTestAccount(k)).length}));
+// 0.38.5 (User 05.12.): zusätzlich `humans` = nur Menschen (Zuhause-Konten, Bots aus data/bots.json und Konten mit
+// Zuhause-Wächter zählen nicht). Liste wird höchstens 1× pro Minute neu gelesen.
+let botList = {at: 0, set: new Set()};
+function botNames() {
+  if (Date.now() - botList.at > 60_000) {
+    let a = [];
+    try {
+      a = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'bots.json'), 'utf8'));
+    } catch {}
+    botList = {at: Date.now(), set: new Set(Array.isArray(a) ? a.map(x => String(x).toLowerCase()) : [])};
+  }
+  return botList.set;
+}
+const isHuman = key => !isTestAccount(key) && !db.users[key].home && !HOME_SUFFIX.test(key) && !db.watch[key] && !botNames().has(key);
+route('GET', /^\/api\/stats\/users$/, async (req, res) => {
+  const all = Object.keys(db.users);
+  send(res, 200, {users: all.filter(k => !isTestAccount(k)).length, humans: all.filter(isHuman).length});
+});
 
 // --- App-Updates: Welche Version ist die neueste?
 route('GET', /^\/api\/app\/latest$/, async (req, res) => {
@@ -795,7 +906,8 @@ function legalPage(kind) {
     .join('')
     .replace(/(<li>.*?<\/li>)+/g, m => `<ul>${m}</ul>`);
   return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>thalixcrypt – ${title}</title><style>
+<title>thalixcrypt – ${title}</title>
+<link rel="canonical" href="https://thalixcrypt.de/${kind === 'nutzung' ? 'nutzungsbedingungen' : kind}"><style>
 body{margin:0;background:#0E0E0C;color:#C7CAC1;font-family:system-ui,sans-serif;padding:32px 22px;line-height:1.55;max-width:720px}
 h1{color:#F0F3EC;font-size:28px;margin:0 0 4px}h2{color:#F0F3EC;font-size:17px;margin:26px 0 6px}p{margin:0 0 8px}
 ul{padding-left:20px;margin:0 0 8px}li{margin-bottom:6px}a{color:#BDFC4D;word-break:break-all}.s{color:#9A9D96;font-size:14px}
@@ -820,7 +932,7 @@ route('GET', /^\/api\/username\/([^/]+)$/, async (req, res, m) => {
 // Bremse für neue Konten (0.16.0): pro Anschluss höchstens 5 je Stunde und 15 je Tag, insgesamt 300 je Stunde.
 // Die IP-Adresse wird nie gespeichert – nur ein Prüfwert mit täglich neuem Zufall, im Arbeitsspeicher.
 const regSalt = {day: '', salt: crypto.randomBytes(32)};
-// 0.38.2 (Fable-Prüfung 03.12.): X-Forwarded-For zählt nur, wenn die Anfrage vom eigenen Rechner kommt (Caddy davor
+// 0.38.2 (Sicherheitsprüfung 03.12.): X-Forwarded-For zählt nur, wenn die Anfrage vom eigenen Rechner kommt (Caddy davor
 // überschreibt die Kopfzeile mit der echten Adresse). Beim eigenen Server im Add-on hängt server.js direkt im Netz –
 // dort konnte jeder mit einer erfundenen Kopfzeile alle Bremsen umgehen. IPv6 zählt pro /64 (so viele Adressen hat jeder).
 const isLoopback = a => /^(::ffff:)?127\.|^::1$/.test(a || '');
@@ -988,7 +1100,7 @@ route('POST', /^\/api\/login$/, async (req, res) => {
   const username = nameKey(b.username);
   // 0.33.0 (Sicherheitsprüfung): 5 Fehlversuche pro Name UND Anschluss (ein Fremder sperrt dich nicht mehr aus),
   // 50 pro Name und Stunde von überall, 30 Versuche pro Anschluss in 15 Min. (kein Durchprobieren vieler Namen)
-  // 0.38.2 (Fable-Prüfung 03.12.): die Bremse pro Name griff vorher nur bei RICHTIGEM Passwort – Raten von vielen Adressen
+  // 0.38.2 (Sicherheitsprüfung 03.12.): die Bremse pro Name griff vorher nur bei RICHTIGEM Passwort – Raten von vielen Adressen
   // lief unbegrenzt, und der Besitzer wurde dabei ausgesperrt. Jetzt: nach 20 Fehlversuchen je Stunde (egal woher) nur noch
   // ein Versuch alle 2 Minuten für dieses Konto – das bremst Raten auf ~30/Std., der Besitzer wartet schlimmstenfalls kurz.
   const ipk = ipKey(req);
@@ -1253,13 +1365,16 @@ route('PUT', /^\/api\/badge$/, async (req, res) => {
 // (PUT /api/watch), wem Bescheid gegeben werden soll, wenn er sich nicht mehr meldet – nur eigene Kontakte. Holt er
 // 15 Minuten keine Nachrichten ab (Strom/Internet/Home Assistant weg), bekommen sie einen Weckruf, ebenso wenn er wieder da ist.
 // Der Server kennt nur „Bot X still seit …“, keinen Inhalt.
-const WATCH_MS = 15 * 60 * 1000;
+// 0.38.6 (User 05.12.: Ausfall erst nach 15 Min. war zu spät): nach 5 Min. dick „🚨 ZUHAUSE AUSGEFALLEN“, aber leise
+// (normaler Hinweiston, kein Alarm-Kanal; iPhone zeitkritisch), Erinnerung nach 30 Min. und 2 Std., „wieder da“ ersetzt ihn
+const WATCH_MS = 5 * 60 * 1000;
+const WATCH_AGAIN = [30 * 60 * 1000, 2 * 60 * 60 * 1000]; // ab Ausfall-Beginn
 const watchSeen = new Map(); // Bot → zuletzt abgeholt (nur im Speicher; nach Server-Neustart zählt der Start)
 const serverStart = Date.now();
 const WATCH_TEXT = {
-  de: {down: 'Dein Zuhause meldet sich seit 15 Minuten nicht – Strom, Internet oder Home Assistant prüfen.', up: m => `Dein Zuhause ist wieder erreichbar (war ${m} ${m === 1 ? 'Minute' : 'Minuten'} weg).`},
-  en: {down: 'Your home hasn’t checked in for 15 minutes – check power, internet or Home Assistant.', up: m => `Your home is reachable again (was gone for ${m} min).`},
-  uk: {down: 'Твій дім не виходить на зв’язок уже 15 хвилин – перевір живлення, інтернет або Home Assistant.', up: m => `Твій дім знову на зв’язку (не було ${m} хв).`},
+  de: {down: m => `🚨 ZUHAUSE AUSGEFALLEN – meldet sich seit ${m} Minuten nicht. Strom, WLAN oder Home Assistant prüfen.`, up: m => `Dein Zuhause ist wieder erreichbar (war ${m} ${m === 1 ? 'Minute' : 'Minuten'} weg).`},
+  en: {down: m => `🚨 HOME OFFLINE – no contact for ${m} minutes. Check power, Wi-Fi or Home Assistant.`, up: m => `Your home is reachable again (was gone for ${m} min).`},
+  uk: {down: m => `🚨 ДІМ НЕ НА ЗВ’ЯЗКУ – уже ${m} хв. Перевір живлення, Wi-Fi або Home Assistant.`, up: m => `Твій дім знову на зв’язку (не було ${m} хв).`},
 };
 route('PUT', /^\/api\/watch$/, async (req, res) => {
   const me = authed(req, res);
@@ -1277,7 +1392,7 @@ route('PUT', /^\/api\/watch$/, async (req, res) => {
   saveDb();
   send(res, 200, {ok: true, users});
 });
-function pushText(username, kind, texts) {
+function pushText(username, kind, texts, prominent = false) {
   const now = Date.now();
   for (const s of Object.values(db.sessions)) {
     if (s.u !== username || !s.push || s.exp < now) {
@@ -1285,7 +1400,7 @@ function pushText(username, kind, texts) {
     }
     const target = s.push;
     push
-      .sendOne(target, kind, texts[s.lang === 'en' ? 'en' : s.lang === 'uk' ? 'uk' : 'de'])
+      .sendOne(target, kind, texts[s.lang === 'en' ? 'en' : s.lang === 'uk' ? 'uk' : 'de'], undefined, undefined, false, prominent)
       .then(r => {
         if (r === 'gone' && s.push === target) {
           delete s.push;
@@ -1306,16 +1421,27 @@ function checkWatch() {
       saveDb();
       continue;
     }
+    // nach Server-Neustart kein „wieder da“, solange der Bot sich nicht wirklich gemeldet hat (vorher: falsche Meldungen bei jedem Neustart)
+    const heard = watchSeen.has(bot);
     const seen = watchSeen.get(bot) || serverStart;
     const users = w.users.filter(u => db.users[u] && isContact(bot, u));
+    const downText = m => ({de: WATCH_TEXT.de.down(m), en: WATCH_TEXT.en.down(m), uk: WATCH_TEXT.uk.down(m)});
     if (!w.down && now - seen > WATCH_MS) {
       w.down = seen;
+      w.n = 0;
       saveDb();
-      users.forEach(u => pushText(u, 'home', {de: WATCH_TEXT.de.down, en: WATCH_TEXT.en.down, uk: WATCH_TEXT.uk.down}));
+      users.forEach(u => pushText(u, 'home', downText(Math.round((now - seen) / 60000)), true));
       console.log(`[${new Date().toISOString()}] Zuhause-Wächter: Bot still`);
-    } else if (w.down && now - seen < 2 * 60 * 1000) {
+    } else if (w.down && Number.isInteger(w.n) && w.n < WATCH_AGAIN.length && now - seen >= 2 * 60 * 1000 && now - w.down > WATCH_AGAIN[w.n]) {
+      // nur Ausfälle ab 0.38.6 (haben n) – alte, längst stille Bots bekommen keine Erinnerung
+      w.n += 1;
+      saveDb();
+      users.forEach(u => pushText(u, 'home', downText(Math.round((now - w.down) / 60000)), true));
+      console.log(`[${new Date().toISOString()}] Zuhause-Wächter: Bot weiter still (Erinnerung ${w.n})`);
+    } else if (w.down && heard && now - seen < 2 * 60 * 1000) {
       const min = Math.max(1, Math.round((now - w.down) / 60000));
       w.down = 0;
+      w.n = 0;
       saveDb();
       users.forEach(u => pushText(u, 'home', {de: WATCH_TEXT.de.up(min), en: WATCH_TEXT.en.up(min), uk: WATCH_TEXT.uk.up(min)}));
       console.log(`[${new Date().toISOString()}] Zuhause-Wächter: Bot wieder da`);
@@ -1466,7 +1592,8 @@ function notify(username, kind) {
     // App 0.51+: Anruf als stiller Weckruf → App zeigt Vollbild über dem Sperrbildschirm (Server 0.12.0)
     // Zahl am App-Symbol (0.27.0) nur für Apps, die sie selbst wieder zurücksetzen (App 94+)
     const badge = (kind === 'msg' || kind === 'sos' || kind === 'alarm') && s.build >= BADGE_BUILD ? db.badge[username] || 0 : undefined;
-    (kind === 'call' && s.build >= CALLRING_BUILD && s.os !== 'ios' ? push.sendCallRing(target) : push.sendOne(target, kind, null, s.lang, badge))
+    const quiet = kind === 'wx' || kind === 'kat'; // Warnungen (0.38.7): leise wie die Erinnerung an Ungelesenes
+    (kind === 'call' && s.build >= CALLRING_BUILD && s.os !== 'ios' ? push.sendCallRing(target) : push.sendOne(target, kind, null, s.lang, badge, quiet))
       .then(r => {
         if (r === 'gone' && s.push === target) {
           delete s.push;
@@ -1528,7 +1655,7 @@ route('DELETE', /^\/api\/me$/, async (req, res) => {
     return send(res, 401, {error: 'not_logged_in'});
   }
   const b = await readJson(req);
-  // 0.34.1 (Fable-Prüfung 18.11.): gleiche Bremse wie beim Passwort-Ändern – sonst ließe sich mit einer gestohlenen
+  // 0.34.1 (Sicherheitsprüfung 18.11.): gleiche Bremse wie beim Passwort-Ändern – sonst ließe sich mit einer gestohlenen
   // Sitzung hier das Passwort beliebig oft durchprobieren (und jeder Versuch kostet viel Rechenzeit)
   const key = 'pwold:' + s.username;
   if (tooMany(key) || limited('delme:' + s.username, 20, 86400000)) {
@@ -1737,9 +1864,53 @@ function cleanupExpired() {
       changed = true;
     }
   }
+  if (checkOrphans()) {
+    changed = true;
+  }
   if (changed) {
     saveDb();
   }
+}
+
+// 0.38.8: verwaiste Zuhause-Konten (siehe ORPHAN_DAYS). db.lonely[u] = seit wann ohne Kontakt und ohne offene Anfrage.
+function checkOrphans() {
+  const now = Date.now();
+  let changed = false;
+  const asked = new Set();
+  for (const r of Object.values(db.requests)) {
+    asked.add(r.from).add(r.to);
+  }
+  for (const u of Object.keys(db.users)) {
+    if (!db.users[u].home && !HOME_SUFFIX.test(u)) {
+      continue;
+    }
+    if (Object.keys(db.contacts[u] || {}).length || asked.has(u)) {
+      if (db.lonely[u]) {
+        delete db.lonely[u];
+        changed = true;
+      }
+    } else if (!db.lonely[u]) {
+      db.lonely[u] = now;
+      changed = true;
+    } else if (now - db.lonely[u] > ORPHAN_DAYS * 86400000) {
+      purgeUser(u);
+      delete db.users[u];
+      delete db.watch[u];
+      delete db.lonely[u];
+      changed = true;
+      console.log(`[${new Date().toISOString()}] Verwaistes Zuhause gelöscht (gesamt: ${Object.keys(db.users).length})`);
+    }
+  }
+  for (const u of Object.keys(db.lonely)) {
+    if (!db.users[u]) {
+      delete db.lonely[u];
+      changed = true;
+    }
+  }
+  if (changed) {
+    cleanupSessions();
+  }
+  return changed;
 }
 
 const newId = () => crypto.randomBytes(12).toString('base64url');
@@ -2029,7 +2200,7 @@ route('POST', /^\/api\/messages$/, async (req, res) => {
       bumpBadge(to);
       notify(to, 'sos'); // SOS-Notruf (0.26.0, User 26.10.): „🆘 NOTFALL“ – auch bei Stummschaltung, ohne Absender/Ort
     } else if (b.push === 'alarm' && !db.watch[me]?.users?.includes(to)) {
-      // 0.34.1 (Fable-Prüfung 18.11.): laut nur vom eingetragenen Zuhause-Bot (PUT /api/watch) – sonst normale Nachricht
+      // 0.34.1 (Sicherheitsprüfung 18.11.): laut nur vom eingetragenen Zuhause-Bot (PUT /api/watch) – sonst normale Nachricht
       if (!isMuted(to, me)) {
         bumpBadge(to);
         notify(to, 'msg');
@@ -2037,6 +2208,9 @@ route('POST', /^\/api\/messages$/, async (req, res) => {
     } else if (b.push === 'alarm') {
       bumpBadge(to);
       notify(to, 'alarm'); // Notfall vom Zuhause-Bot (0.30.0, User 03.11.): laut wie SOS, auch bei Stummschaltung, ohne Inhalt
+    } else if ((b.push === 'wx' || b.push === 'kat') && db.watch[me]?.users?.includes(to) && !isMuted(to, me)) {
+      // 0.38.7 (User 06.12.): Wetter-/Katastrophenwarnung vom eigenen Zuhause-Bot – leise, fester Text, zählt nicht als Ungelesen
+      notify(to, b.push);
     }
   }
   send(res, 201, {ok: true});
@@ -2391,7 +2565,7 @@ route('GET', /^\/api\/keypackages\/([^/]+)$/, async (req, res, m) => {
   if (!k || (!k.list.length && !k.lastResort)) {
     return send(res, 404, {error: 'no_packages'});
   }
-  // 0.34.1 (Fable-Prüfung 18.11.): ein Abrufer bekommt pro Besitzer höchstens 6 Einmal-Pakete am Tag – danach das
+  // 0.34.1 (Sicherheitsprüfung 18.11.): ein Abrufer bekommt pro Besitzer höchstens 6 Einmal-Pakete am Tag – danach das
   // Reserve-Paket. Sonst könnte ein Kontakt den Vorrat leerräumen und alle anderen landeten beim Reserve-Paket.
   const many = limited('kpp:' + me + ':' + u, 6, 86400000);
   const pkg = k.list.length && !(many && k.lastResort) ? k.list.shift() : k.lastResort;
@@ -2680,11 +2854,12 @@ route('GET', /^\/home\/?$/, async (req, res, m, url) => sendPage(res, pickLang(r
 // Landingpage für neue Home-Assistant-Nutzer (0.35.0, User 18.11.): /zuhause (DE) und /home/setup (EN, bis 23.11. /home) zeigen
 // dieselbe Seite; ohne ?lang entscheidet die Adresse die Sprache
 route('GET', /^\/(zuhause|home\/setup)\/?$/, async (req, res, m, url) =>
-  sendPage(res, url.searchParams.get('lang') === 'de' || url.searchParams.get('lang') === 'en' ? url.searchParams.get('lang') : m[1] === 'zuhause' ? 'de' : 'en', 'zuhause'),
+  sendPage(res, pathLang(req, url, m[1] === 'zuhause'), 'zuhause'),
 );
 // KI-Agenten (0.25.0): /ki-agent und /ai-agent (auch /openclaw, /hermes) zeigen dieselbe Seite in der gewählten Sprache
-route('GET', /^\/(ki-agent|ai-agent|openclaw|hermes)\/?$/, async (req, res, m, url) => sendPage(res, pickLang(req, url), 'ki-agent'));
-// 0.38.2 (Fable-Prüfung 03.12.): jeder Abruf startet ein git-Programm – höchstens 4 gleichzeitig, 60 je Stunde und Adresse
+route('GET', /^\/(ki-agent|ai-agent|openclaw|hermes)\/?$/, async (req, res, m, url) =>
+  sendPage(res, pathLang(req, url, m[1] === 'ki-agent' ? true : m[1] === 'ai-agent' ? false : undefined), 'ki-agent'));
+// 0.38.2 (Sicherheitsprüfung 03.12.): jeder Abruf startet ein git-Programm – höchstens 4 gleichzeitig, 60 je Stunde und Adresse
 let gitRunning = 0;
 function gitSlot(req, res) {
   if (gitRunning >= 4 || limited('git:' + ipKey(req), 60, 3600000)) {
@@ -2829,6 +3004,7 @@ async function main() {
   DUMMY_HASH = await makeSecretHash(crypto.randomBytes(16).toString('hex'));
   cleanupSessions();
   cleanupExpired();
+  nina?.start();
   setInterval(cleanupSessions, 60 * 60 * 1000).unref();
   setInterval(cleanupExpired, 60 * 60 * 1000).unref();
   relay.cleanup(db);

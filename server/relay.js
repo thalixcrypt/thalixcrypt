@@ -16,7 +16,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const KINDS = new Set(['msg', 'req', 'call', 'sos', 'alarm', 'home']);
+const KINDS = new Set(['msg', 'req', 'call', 'sos', 'alarm', 'home', 'wx', 'kat']);
 const OPS = new Set(['one', 'ring', 'voip']);
 
 // --------------------------------------------------------------------------- Seite des eigenen Servers

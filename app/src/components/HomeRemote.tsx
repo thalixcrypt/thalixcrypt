@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Djordje Pavlovic
 import React, {useEffect, useRef, useState} from 'react';
-import {View, Text, TextInput, StyleSheet, Pressable, Modal, ScrollView} from 'react-native';
+import {View, Text, TextInput, StyleSheet, Pressable, Modal, ScrollView, KeyboardAvoidingView} from 'react-native';
 import Svg, {Circle, Defs, Ellipse, LinearGradient, Path, RadialGradient, Rect, Rect as SvgRect, Stop} from 'react-native-svg';
 import {t} from '../lib/i18n';
 import {optik} from '../theme/colors';
@@ -19,8 +19,24 @@ const HARMONY = 'M201 132 C292 132 340 140 346 180 C352 236 377 280 376 330 C375
 const RemoteCase = ({w, h}: {w: number; h: number}) =>
   w && h ? (
     <Svg pointerEvents="none" width={w + OUT * 2} height={h} viewBox="24 130 354 712" preserveAspectRatio="none" style={{position: 'absolute', left: -OUT, top: 0}}>
-      <Path d={HARMONY} fill="none" stroke="#000" strokeOpacity={0.14} strokeWidth={6} vectorEffect="non-scaling-stroke" translateY={3} />
-      <Path d={HARMONY} fill="none" stroke={optik === 'dunkel' ? 'rgba(255,255,255,0.55)' : '#000'} strokeWidth={optik === 'dunkel' ? 1.5 : 2} vectorEffect="non-scaling-stroke" />
+      {GLAS ? (
+        // Glas (16.12., Entwurf des Users docs/entwuerfe/zuhause-fernbedienung-glas2.jpg): Gehäuse als gefüllte Rauchglas-Fläche mit heller Kante
+        <>
+          <Defs>
+            <LinearGradient id="rcCase" x1="0" y1="0" x2="0.3" y2="1">
+              <Stop offset="0" stopColor="#ffffff" stopOpacity={0.11} />
+              <Stop offset="0.5" stopColor="#aab4ff" stopOpacity={0.05} />
+              <Stop offset="1" stopColor="#ffffff" stopOpacity={0.08} />
+            </LinearGradient>
+          </Defs>
+          <Path d={HARMONY} fill="url(#rcCase)" stroke="rgba(255,255,255,0.24)" strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
+        </>
+      ) : (
+        <>
+          <Path d={HARMONY} fill="none" stroke="#000" strokeOpacity={0.14} strokeWidth={6} vectorEffect="non-scaling-stroke" translateY={3} />
+          <Path d={HARMONY} fill="none" stroke={optik === 'dunkel' ? 'rgba(255,255,255,0.55)' : '#000'} strokeWidth={optik === 'dunkel' ? 1.5 : 2} vectorEffect="non-scaling-stroke" />
+        </>
+      )}
     </Svg>
   ) : null;
 
@@ -69,11 +85,12 @@ const FIT_W = 356;
 const FIT_H = 680;
 // Optik B „Glas“ (User 03.11., Entwurf docs/entwuerfe/zuhause-fernbedienung-optik.png): immer dunkel, mattes Glas auf farbigem Grund
 // 05.11. (User): Fernbedienung folgt der Optik – Neon bunt, Dark schwarz/weiß/grau, Pure hell mit Neon-Akzent
-const DARK = optik === 'dunkel';
+const DARK = optik === 'dunkel' || optik === 'glas'; // Glas (14.12.): Tasten weiß wie Dark
+const GLAS = optik === 'glas';
 const PURE = optik === 'hell';
 const G = PURE
   ? {bg: '#E9EBEF', glass: 'rgba(255,255,255,0.7)', line: 'rgba(0,0,0,0.14)', hi: 'rgba(255,255,255,0.9)', text: '#141418', sub: 'rgba(0,0,0,0.55)', neon: '#5E8C00', onNeon: '#0b0b0f', power: '#e5402f'}
-  : {bg: '#0b0b0f', glass: 'rgba(255,255,255,0.10)', line: 'rgba(255,255,255,0.18)', hi: 'rgba(255,255,255,0.34)', text: '#ffffff', sub: 'rgba(255,255,255,0.62)', neon: DARK ? '#F5F5F7' : '#BDFC4D', onNeon: '#0b0b0f', power: '#e5402f'};
+  : {bg: GLAS ? '#090b14' : '#0b0b0f', glass: 'rgba(255,255,255,0.10)', line: 'rgba(255,255,255,0.18)', hi: 'rgba(255,255,255,0.34)', text: '#ffffff', sub: 'rgba(255,255,255,0.62)', neon: DARK ? '#F5F5F7' : '#BDFC4D', onNeon: '#0b0b0f', power: '#e5402f'};
 // Optik „Neon-Glas“ (User 05.11., Entwurf B in docs/entwuerfe/zuhause-fernbedienung-glas.png): Tasten wie iPhone-Glas –
 // durchscheinend, helle Lichtkante, oben ein Glanz (Shine); buntes Licht dahinter. Gedrückt sinkt die Taste ein.
 const D3 = PURE
@@ -109,7 +126,9 @@ const NEON3D = DARK
 const Shine = ({flat}: {flat?: boolean}) => <View pointerEvents="none" style={[styles.shine, flat && styles.shineFlat]} />;
 // Hintergrund: vier farbige Lichtflecken (lila, türkis, pink, blau) auf fast Schwarz
 // (Dark: graue Lichtflecken, Pure: zarte helle Farbflecken)
-const BLOBS: [string, number, number, number][] = DARK
+const BLOBS: [string, number, number, number][] = GLAS
+  ? [['#27365f', 8, 10, 60], ['#4a1f2b', 96, 40, 50], ['#262158', 10, 78, 55], ['#141d36', 90, 98, 45]]
+  : optik === 'dunkel'
   ? [['#6c6c76', 12, 12, 55], ['#4a4a52', 92, 38, 55], ['#5c5c64', 15, 76, 55], ['#3a3a42', 88, 96, 50]]
   : PURE
     ? [['#c9b6ff', 12, 12, 55], ['#a6eadf', 92, 38, 55], ['#ffc2d1', 15, 76, 55], ['#b7cdff', 88, 96, 50]]
@@ -152,6 +171,31 @@ const ICON: Partial<Record<string, React.ReactNode>> = {
   stop: ic('M6 6h12v12H6z', true),
   ff: ic('M4 6v12l8-6zM13 6v12l8-6z', true),
 };
+
+// Glas (16.12.): innere Scheibe im Kreis mit feinen Ringen und vier Diagonalen wie im Entwurf des Users
+function PadDisc({P, O}: {P: number; O: number}) {
+  const c = P / 2;
+  const R = P * 0.41;
+  const a = O / 2 + 6;
+  const d = (k: number) => k * Math.SQRT1_2;
+  return (
+    <Svg pointerEvents="none" width={P} height={P} style={StyleSheet.absoluteFill}>
+      <Defs>
+        <RadialGradient id="pdF" cx="40%" cy="30%" r="75%">
+          <Stop offset="0" stopColor="#ffffff" stopOpacity={0.2} />
+          <Stop offset="1" stopColor="#ffffff" stopOpacity={0.06} />
+        </RadialGradient>
+      </Defs>
+      <Circle cx={c} cy={c} r={R} fill="url(#pdF)" stroke="rgba(255,255,255,0.28)" strokeWidth={1} />
+      {[0.55, 0.68, 0.81].map(q => (
+        <Circle key={q} cx={c} cy={c} r={R * q + a * (1 - q)} fill="none" stroke="#ffffff" strokeOpacity={0.06} strokeWidth={1} />
+      ))}
+      {[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, y]) => (
+        <Path key={`${x}${y}`} d={`M${c + x * d(a)} ${c + y * d(a)} L${c + x * d(R)} ${c + y * d(R)}`} stroke="#ffffff" strokeOpacity={0.16} strokeWidth={1} />
+      ))}
+    </Svg>
+  );
+}
 
 export function RemoteSheet({view, open, bottom, onClose, onKey, onLearn, onDel, onAsk}: {
   view: RcView; open: boolean; bottom: number; onClose: () => void;
@@ -308,7 +352,13 @@ export function RemoteSheet({view, open, bottom, onClose, onKey, onLearn, onDel,
   );
   const Arrow = ({k, style, sym}: {k: string; style: object; sym: string}) => (
     <Pressable onPress={() => press(k)} onLongPress={() => hold(k)} delayLongPress={600} hitSlop={6} accessibilityLabel={keyName(k)} style={({pressed}) => [styles.arrow, style, !ready(k) && styles.unready, pressed && styles.keyDown]}>
-      <Text style={styles.arrowText}>{sym}</Text>
+      {GLAS ? (
+        <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={G.text} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+          <Path d={{'▲': 'M6 15l6-6 6 6', '▼': 'M6 9l6 6 6-6', '◀': 'M15 6l-6 6 6 6', '▶': 'M9 6l6 6-6 6'}[sym] ?? ''} />
+        </Svg>
+      ) : (
+        <Text style={styles.arrowText}>{sym}</Text>
+      )}
     </Pressable>
   );
 
@@ -364,7 +414,7 @@ export function RemoteSheet({view, open, bottom, onClose, onKey, onLearn, onDel,
       <View style={[styles.padArea, {gap: z(30), marginVertical: z(14)}]}>
         <Rocker up="volup" down="voldn" label={t('LAUT')} />
         <View style={[styles.pad, {width: P, height: P, borderRadius: P / 2}]}>
-          <Shine />
+          {GLAS ? <PadDisc P={P} O={O} /> : <Shine />}
           <Arrow k="up" sym="▲" style={{top: 4, left: (P - 40) / 2}} />
           <Arrow k="down" sym="▼" style={{bottom: 4, left: (P - 40) / 2}} />
           <Arrow k="left" sym="◀" style={{left: 4, top: (P - 40) / 2}} />
@@ -557,48 +607,52 @@ export function RemoteSheet({view, open, bottom, onClose, onKey, onLearn, onDel,
 
   return (
     <Modal visible={open} transparent animationType="slide" onRequestClose={back}>
-      <Pressable style={styles.dim} onPress={back} />
-      {/* Fernbedienung fast bildschirmhoch; Zahlen/Anlernen nur so hoch wie nötig (User 03.11.) */}
-      <View style={[styles.sheet, !overlay && styles.full, {paddingBottom: bottom + 12}]}>
-        <GlassBg />
-        <View style={styles.grab} />
-        {/* grüne Zurück-Taste (User 03.11., Entwurf docs/entwuerfe/zuhause-fernbedienung-zurueck.png): schließt erst Zahlen/Anlernen, dann die Fernbedienung */}
-        <View style={styles.head}>
-          <Pressable onPress={back} hitSlop={10} accessibilityLabel={t('Zurück')} style={({pressed}) => [styles.backBtn, pressed && styles.keyDown]}>
-            <Shine />
-            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={G.onNeon} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round">
-              <Path d="M15 5l-7 7 7 7" />
-            </Svg>
-          </Pressable>
-          <Text style={styles.title} numberOfLines={1}>
-            {t('Fernbedienung')} · {t(RC_DEV_NAME[dev])}
-          </Text>
-        </View>
-        <ScrollView style={[styles.scrollWide, overlay ? null : styles.grow]} onLayout={e => !overlay && setVp({w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height})} bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.scrollPad, overlay ? null : styles.grow]}>
-          {overlay ?? (page ? page2 : page1)}
-        </ScrollView>
-        {note ? <Text style={styles.note}>{note}</Text> : null}
-        {!overlay ? (
-          <View style={styles.foot}>
-            <Pressable hitSlop={10} onPress={() => setPage(0)} style={{opacity: page ? 1 : 0}} disabled={!page}>
-              <Text style={styles.more}>‹ {t('Zurück')}</Text>
+      {/* Tastatur schiebt das Fenster hoch (Name der eigenen Taste war verdeckt, User 04.12.) */}
+      <KeyboardAvoidingView style={styles.kav} behavior="height">
+        <Pressable style={styles.dim} onPress={back} />
+        {/* Fernbedienung fast bildschirmhoch; Zahlen/Anlernen nur so hoch wie nötig (User 03.11.) */}
+        <View style={[styles.sheet, !overlay && styles.full, {paddingBottom: bottom + 12}]}>
+          <GlassBg />
+          <View style={styles.grab} />
+          {/* grüne Zurück-Taste (User 03.11., Entwurf docs/entwuerfe/zuhause-fernbedienung-zurueck.png): schließt erst Zahlen/Anlernen, dann die Fernbedienung */}
+          <View style={styles.head}>
+            <Pressable onPress={back} hitSlop={10} accessibilityLabel={t('Zurück')} style={({pressed}) => [styles.backBtn, GLAS && styles.backGlas, pressed && styles.keyDown]}>
+              <Shine />
+              <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={GLAS ? G.text : G.onNeon} strokeWidth={GLAS ? 2.4 : 3} strokeLinecap="round" strokeLinejoin="round">
+                <Path d="M15 5l-7 7 7 7" />
+              </Svg>
             </Pressable>
-            <View style={styles.dots}>
-              <View style={[styles.dot, !page && styles.dotOn]} />
-              <View style={[styles.dot, !!page && styles.dotOn]} />
-            </View>
-            <Pressable hitSlop={10} onPress={() => setPage(1)} style={{opacity: page ? 0 : 1}} disabled={!!page}>
-              <Text style={styles.more}>{t('Mehr')} ›</Text>
-            </Pressable>
+            <Text style={styles.title} numberOfLines={1}>
+              {t('Fernbedienung')} · {t(RC_DEV_NAME[dev])}
+            </Text>
           </View>
-        ) : null}
-      </View>
+          <ScrollView style={[styles.scrollWide, overlay ? null : styles.grow]} onLayout={e => !overlay && setVp({w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height})} bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.scrollPad, overlay ? null : styles.grow]}>
+            {overlay ?? (page ? page2 : page1)}
+          </ScrollView>
+          {note ? <Text style={styles.note}>{note}</Text> : null}
+          {!overlay ? (
+            <View style={styles.foot}>
+              <Pressable hitSlop={10} onPress={() => setPage(0)} style={{opacity: page ? 1 : 0}} disabled={!page}>
+                <Text style={[styles.more, GLAS && styles.moreGlas]}>‹ {t('Zurück')}</Text>
+              </Pressable>
+              <View style={styles.dots}>
+                <View style={[styles.dot, !page && (GLAS ? styles.dotOnGlas : styles.dotOn)]} />
+                <View style={[styles.dot, !!page && (GLAS ? styles.dotOnGlas : styles.dotOn)]} />
+              </View>
+              <Pressable hitSlop={10} onPress={() => setPage(1)} style={{opacity: page ? 0 : 1}} disabled={!!page}>
+                <Text style={[styles.more, GLAS && styles.moreGlas]}>{t('Mehr')} ›</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
   pressed: {opacity: 0.7},
+  kav: {flex: 1},
   dim: {flex: 1, backgroundColor: 'rgba(0,0,0,0.55)'},
   full: {height: '95%'},
   grow: {flexGrow: 1},
@@ -607,6 +661,9 @@ const styles = StyleSheet.create({
   sheet: {maxHeight: '95%', backgroundColor: G.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingTop: 10, paddingHorizontal: 18, borderTopWidth: 1, borderColor: G.line, overflow: 'hidden'},
   grab: {width: 44, height: 5, borderRadius: 3, backgroundColor: PURE ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.3)', alignSelf: 'center', marginBottom: 8},
   head: {height: 46, justifyContent: 'center', marginBottom: 4},
+  backGlas: {...D3},
+  moreGlas: {color: G.sub},
+  dotOnGlas: {backgroundColor: G.text},
   backBtn: {position: 'absolute', left: 0, top: 1, width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center', ...NEON3D},
   title: {color: G.sub, fontSize: 15, fontWeight: '700', textAlign: 'center', marginHorizontal: 52},
   key: {borderWidth: 1, alignItems: 'center', justifyContent: 'center', ...D3},

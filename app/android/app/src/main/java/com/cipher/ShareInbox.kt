@@ -27,7 +27,7 @@ object ShareInbox {
       else @Suppress("DEPRECATION") i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
       u?.let { uris.add(it) }
     }
-    // 0.140 (Fable-Prüfung 03.12.): nur echte Freigaben anderer Apps (content://), nie file:// – sonst könnte eine fremde App
+    // 0.140 (Sicherheitsprüfung 03.12.): nur echte Freigaben anderer Apps (content://), nie file:// – sonst könnte eine fremde App
     // thalixcrypt dazu bringen, eigene interne Dateien (Einstellungen, Ablagen) zu verschicken. Eigene Freigaben auch nicht.
     uris.retainAll { it.scheme == "content" && it.authority?.startsWith("com.cipher") != true && it.authority?.startsWith("de.thalixcrypt") != true }
     val text = i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.take(20000)

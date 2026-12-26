@@ -35,7 +35,7 @@ export interface Transport {
   inviteInfo(token: string): Promise<Result<{from: string; own: boolean; alreadyContacts: boolean}>>;
   acceptInvite(token: string): Promise<Result<{status: 'connected'; username: string}>>;
   // push = Empfänger per Weckruf benachrichtigen (nur echte Nachrichten, nicht Lesebestätigungen)
-  send(to: string, id: string, payload: string, push?: boolean | 'call' | 'sos' | 'alarm'): Promise<Result<{ok: boolean}>>; // 'sos' = „🆘 NOTFALL“ (26.10.), 'alarm' = Notfall vom Zuhause-Bot (03.11.) // 'call' = Weckruf „Eingehender Anruf“ (0.33)
+  send(to: string, id: string, payload: string, push?: boolean | 'call' | 'sos' | 'alarm' | 'wx' | 'kat'): Promise<Result<{ok: boolean}>>; // 'wx'/'kat' = leise Wetter-/Katastrophenwarnung vom Zuhause-Bot (06.12.) // 'sos' = „🆘 NOTFALL“ (26.10.), 'alarm' = Notfall vom Zuhause-Bot (03.11.) // 'call' = Weckruf „Eingehender Anruf“ (0.33)
   poll(rev: number | null, waitSeconds: number): Promise<Result<Inbox>>;
   ack(ids: string[]): Promise<Result<{ok: boolean}>>;
   // Gruppen (ab Server 0.5.0)
@@ -65,7 +65,7 @@ export function httpTransport(token: string): Transport {
     createInvite: () => post('/api/invites'),
     inviteInfo: t => call(`/api/invites/${enc(t)}`, {}, token),
     acceptInvite: t => post(`/api/invites/${enc(t)}/accept`),
-    send: (to, id, payload, push) => post('/api/messages', {to, id, payload, ...(push ? {push: push === 'call' || push === 'sos' || push === 'alarm' ? push : true} : {})}),
+    send: (to, id, payload, push) => post('/api/messages', {to, id, payload, ...(push ? {push: push === 'call' || push === 'sos' || push === 'alarm' || push === 'wx' || push === 'kat' ? push : true} : {})}),
     poll: (rev, wait) =>
       call<Inbox>(`/api/messages?wait=${wait}${rev === null ? '' : `&rev=${rev}`}`, {}, token, (wait + 10) * 1000, true),
     ack: ids => post('/api/messages/ack', {ids}),

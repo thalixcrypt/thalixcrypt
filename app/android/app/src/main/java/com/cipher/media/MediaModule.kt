@@ -274,7 +274,9 @@ class MediaModule(private val ctx: ReactApplicationContext) : ReactContextBaseJa
 
   // Bildschirm an lassen, solange aufgenommen wird (30.11., Nutzerbericht: ab 1:06 Stille bis kurz vor Schluss):
   //  geht der Bildschirm aus, liefert Android Apps im Hintergrund nur noch Stille, die Aufnahme läuft aber weiter.
+  // 06.12.: dazu Vordergrund-Dienst (RecordService) – sonst wird es trotzdem stumm, sobald man selbst sperrt oder die App wechselt.
   private fun keepAwake(on: Boolean) {
+    if (on) RecordService.start(ctx) else RecordService.stop(ctx)
     val a = ctx.currentActivity ?: return
     a.runOnUiThread {
       if (on) a.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

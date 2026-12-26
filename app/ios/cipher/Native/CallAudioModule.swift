@@ -83,6 +83,7 @@ class CallAudioModule: NSObject {
       try? s.overrideOutputAudioPort(.none)
       if !CallKitModule.busy { try? s.setActive(true) }
       UIDevice.current.isProximityMonitoringEnabled = true // Bildschirm aus am Ohr
+      UIApplication.shared.isIdleTimerDisabled = true // Bildschirm bleibt während des Anrufs an (15.12., Videoanruf ging nach Sperrzeit dunkel)
     }
   }
 
@@ -97,6 +98,7 @@ class CallAudioModule: NSObject {
     DispatchQueue.main.async {
       self.stopRingNow()
       UIDevice.current.isProximityMonitoringEnabled = false
+      UIApplication.shared.isIdleTimerDisabled = false
       try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
       if !CallKitModule.busy { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
     }

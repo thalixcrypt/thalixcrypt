@@ -15,11 +15,12 @@ import path from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {neighbors} from './netscan';
 
-export type Sound = 'ein' | 'aus' | 'alarm';
+export type Sound = 'ein' | 'aus' | 'alarm' | 'tick' | 'tickfast'; // tick/tickfast = Countdown der Alarmanlage (19.12.), in Schleife
 type Radio = {ip: string};
 type Log = (...a: unknown[]) => void;
 
-const VOLUME: Record<Sound, number> = {ein: 0.5, aus: 0.5, alarm: 0.75}; // User 18.11.: Alarm 3/4, Beeps halbe Lautstärke
+const VOLUME: Record<Sound, number> = {ein: 0.5, aus: 0.5, alarm: 0.75, tick: 0.45, tickfast: 0.55};
+const LOOP: Partial<Record<Sound, number>> = {alarm: 30 * 60e3, tick: 3 * 60e3, tickfast: 2 * 60e3}; // in Schleife bis Stopp, höchstens so lange // User 18.11.: Alarm 3/4, Beeps halbe Lautstärke
 const PORT = 8796;
 const FRONTIER_OUI = ['305890', '002261'];
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -29,7 +30,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 export function radioSound(opts: {pin?: string; dir: string; log: Log; off?: () => string[]}) {
   const pin = encodeURIComponent(opts.pin || '1234');
   const files = new Map<string, Buffer>();
-  for (const s of ['ein', 'aus', 'alarm', 'gong']) {
+  for (const s of ['ein', 'aus', 'alarm', 'gong', 'tick', 'tickfast']) {
     try {
       files.set(s, fs.readFileSync(path.join(opts.dir, s + '.m4a')));
     } catch {}
@@ -264,14 +265,15 @@ export function radioSound(opts: {pin?: string; dir: string; log: Log; off?: () 
       await fsapi(r.ip, 'SET', 'sys.audio.mute', 0);
       // bis der Ton zu Ende ist oder ein neuer Ton/Stopp kommt. Sirene läuft immer wieder von vorn, bis jemand
       // reagiert (User 18.11.: „nach 3 Minuten hat der Einbrecher freie Bahn“), zur Sicherheit max. 30 Min. (Urlaub, Handys aus)
-      const until = Date.now() + (sound === 'alarm' ? 30 * 60e3 : 10e3); // Beeps ~4 s inkl. 2 s Stille vorweg
+      const loop = LOOP[sound];
+      const until = Date.now() + (loop ?? 10e3); // Beeps ~4 s inkl. 2 s Stille vorweg
       let tick = 0;
       while (job === my && Date.now() < until) {
         await sleep(1000);
-        if (sound !== 'alarm' || ++tick % 3 === 0) {
+        if (!loop || ++tick % 3 === 0) {
           const st = (/<CurrentTransportState>(\w+)/.exec(await soap(r.ip, 'GetTransportInfo').catch(() => '')) || [])[1];
           if (st && st !== 'PLAYING' && st !== 'TRANSITIONING') {
-            if (sound !== 'alarm') {
+            if (!loop) {
               break;
             }
             await soap(r.ip, 'Play', '<Speed>1</Speed>').catch(() => null); // Datei zu Ende → nochmal

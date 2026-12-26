@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // © 2026 thalixcrypt
 import {useEffect, useState} from 'react';
-import {NativeModules, PermissionsAndroid, Platform} from 'react-native';
+import {AppState, NativeModules, PermissionsAndroid, Platform} from 'react-native';
 import {RTCPeerConnection, RTCSessionDescription, mediaDevices, MediaStream} from 'react-native-webrtc';
 import {t} from '../lib/i18n';
 import {withExternal} from '../lib/externalDialog';
@@ -65,6 +65,7 @@ type CallKitApi = {
   end(id: string, reason: number): void;
   take(): Promise<Array<{e: 'answer' | 'end' | 'mute' | 'audio'; id?: string; muted?: boolean}>>;
   claimPush(): Promise<{id: string; answered: boolean; ended: boolean} | null>;
+  hasPushCall(): Promise<boolean>;
 };
 // Simulator hat keine Anruf-Oberfläche – CallKit legt dort sofort auf → wie bisher nur in der App
 const IOS_SIM = !!(NativeModules.Photo as {isSimulator?: boolean} | undefined)?.isSimulator;
@@ -72,6 +73,15 @@ const ck = Platform.OS === 'ios' && !IOS_SIM ? (NativeModules.CallKit as CallKit
 let ckId = ''; // UUID des Anrufs bei CallKit, leer = nicht über CallKit
 let ckPoll: ReturnType<typeof setInterval> | null = null;
 let ckAnswerVideo = true;
+
+// Muss die App auch im Hintergrund Nachrichten abholen? (10.12., Tesla: iPhone gesperrt in der Jacke → es klingelte per
+// VoIP-Weckruf, aber die Abhol-Schleife ruhte im Hintergrund → Angebot kam nie an, Annehmen im Auto blieb stumm)
+export async function callNeedsNet(): Promise<boolean> {
+  if (state.phase !== 'idle' && state.phase !== 'ended') {
+    return true;
+  }
+  return ck ? await ck.hasPushCall().catch(() => false) : false;
+}
 
 // aus der Anruf-Kennung (24 Hex-Zeichen) eine feste UUID machen
 const uuidOf = (c: string) => {
@@ -378,7 +388,7 @@ async function doAccept(withVideo: boolean) {
     finish('Kein Mikrofon', true);
     return;
   }
-  const video = state.video && withVideo && (await camAllowed());
+  const video = state.video && withVideo && AppState.currentState === 'active' && (await camAllowed()); // gesperrt/im Auto: nur Ton
   set({phase: 'connecting', video: state.video, camOff: state.video && !video, speaker: state.video});
   try {
     const p = await makePeer(video);

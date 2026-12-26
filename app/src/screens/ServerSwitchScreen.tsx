@@ -14,6 +14,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/types';
+import ThemeBg from '../components/ThemeBg';
 import { colors } from '../theme/colors';
 import { useAppState } from '../state/AppState';
 import { deleteAccount } from '../state/serverApi';
@@ -37,7 +38,7 @@ export default function ServerSwitchScreen({ navigation, route }: Props) {
   const { sessionToken, logout } = useAppState();
   const own = !!serverChoice();
   const [step, setStep] = useState<'explain' | 'pick'>(
-    'explain', // 0.140 (Fable-Prüfung): auch bei einem Link erst die Erklärung, was beim Wechsel verloren geht
+    'explain', // 0.140 (Sicherheitsprüfung): auch bei einem Link erst die Erklärung, was beim Wechsel verloren geht
   );
   const [pick, setPick] = useState<PickResult | null>(null);
   const [keep, setKeep] = useState(true);
@@ -102,6 +103,7 @@ export default function ServerSwitchScreen({ navigation, route }: Props) {
 
   return (
     <KeyboardAvoidingView style={styles.container} behavior="padding">
+      <ThemeBg />
       <ScrollView
         contentContainerStyle={{
           paddingTop: insets.top + 6,

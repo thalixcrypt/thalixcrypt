@@ -49,7 +49,7 @@ console.log('gebaut: openclaw/thalixcrypt/dist');
 {
   const app = path.join(here, 'thalixcrypt-server/app');
   fs.mkdirSync(path.join(app, 'legal'), {recursive: true});
-  for (const f of ['server.js', 'push.js', 'voip.js', 'relay.js']) {
+  for (const f of ['server.js', 'push.js', 'voip.js', 'relay.js', 'visitstats.js', 'nina.js', 'nina-kreise.json']) {
     fs.copyFileSync(path.join(here, '../server', f), path.join(app, f));
   }
   fs.copyFileSync(path.join(here, '../server/legal/rechtliches.json'), path.join(app, 'legal/rechtliches.json'));

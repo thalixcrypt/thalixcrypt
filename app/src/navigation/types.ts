@@ -9,13 +9,13 @@ export type FwdPhoto = {src: string; k: string; w: number; h: number; c?: string
 // Legt fest, welche Bildschirme es gibt und welche Infos beim Wechsel mitgegeben werden.
 export type RootStackParamList = {
   Onboarding: { helpOnly?: boolean } | undefined; // helpOnly = Einfuehrung erneut ansehen (Profil)
-  Chats: undefined;
+  Chats: {tab?: boolean} | undefined;
   Focus: undefined; // Schwerpunkt wählen nach der Einführung (17.11.)
   // forwardText: nach richtiger PIN in geheime Chats weiterleiten (0.16)
   // openChatId: nach richtiger PIN direkt in diesen geheimen Chat (Benachrichtigung angetippt, 0.17)
   // next = 'Notes': PIN schützt die Notizen (gleiche PIN wie Geheimer Bereich, abschaltbar, 0.24)
   Pin: {forwardText?: string; forwardPhoto?: FwdPhoto; forwardPhotos?: FwdPhoto[]; forwardQuote?: Quote; openChatId?: string; next?: 'Notes'; share?: import('../lib/share').Shared} | undefined; // share: nach PIN in geheimen Chat teilen (31.10.)
-  SecretArea: undefined;
+  SecretArea: {tab?: boolean} | undefined; // tab: nach der PIN ohne Einblenden (17.12.)
   Conversation: { chat: Chat; secret?: boolean; quote?: Quote; share?: string; shareText?: string }; // shareText: im Teilen-Fenster geänderter Text (11.11.) // share = Kennung von etwas, das eine andere App geteilt hat (0.81)
   Share: {share: import('../lib/share').Shared; secret?: boolean}; // Teilen an thalixcrypt: Chat wählen (0.81) // secret = aus dem Geheimen Bereich geoeffnet (lila); quote = Zitat aus anderem Chat (0.40)
   SecurityNumber: { chat: Chat; secret?: boolean };
@@ -44,6 +44,7 @@ export type RootStackParamList = {
   ServerSwitch: {pre?: import('../lib/serverChoice').ServerChoice} | undefined; // Einstellungen → Server (eigener Server, 30.11.)
   Feedback: undefined; // Problem melden (0.57)
   Licenses: undefined; // Open-Source-Lizenzen (0.59)
+  Nina: undefined; // NINA-Warnungen für alle: Postleitzahl, Arten (20.12.)
   SosSetup: undefined; // Notfall-Kontakte für den SOS-Knopf (26.10.)
   ChangePassword: undefined; // Passwort ändern (0.64)
   SecretLock: undefined; // Sperre des Geheimen Bereichs: Art + neue PIN (17.11.)

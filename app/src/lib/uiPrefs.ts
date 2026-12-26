@@ -16,6 +16,15 @@ export function setKbAfterSend(v: KbAfterSend) {
   uiStore.set('kbAfterSend', v);
 }
 
+// Leiste „Kopiertes Bild senden“ (06.12., Nutzer: Samsung legt jeden Screenshot in die Zwischenablage → Leiste kam
+// immer wieder). Standard AUS, unter Einstellungen → Chats einschaltbar. Einfügen über + / Textfeld geht immer.
+export function clipOfferOn(): boolean {
+  return uiStore.getBoolean('clipOffer') === true;
+}
+export function setClipOfferOn(v: boolean) {
+  uiStore.set('clipOffer', v);
+}
+
 // Vorschau beim App-Wechsel verdecken (0.132): Standard aus, Geheimer Bereich ist unabhängig davon immer verdeckt
 export function coverAll(): boolean {
   return uiStore.getBoolean('coverAll') === true;

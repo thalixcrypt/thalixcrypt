@@ -85,4 +85,8 @@ export type Chat = {
   members?: string[]; // alle Mitglieder (inkl. mir)
   admins?: string[];
   named?: boolean; // Gruppe: Name bekannt (selbst erstellt oder vom Admin bekommen) – sonst wird nachgefragt (0.47)
+  hidden?: boolean; // Chat gelöscht, Kontakt bleibt (06.12.): leer und nicht in der Chatliste, bis eine neue Nachricht kommt
 };
+
+// Steht der Chat in der Chatliste? Gelöschte Chats (hidden) erst wieder, wenn eine neue Nachricht da ist (06.12.)
+export const inChatList = (c: Chat) => !c.hidden || c.messages.length > 0;

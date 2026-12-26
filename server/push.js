@@ -63,16 +63,23 @@ const TEXTS = {
   call: 'Eingehender Anruf', // 0.9.0 – eigener Kanal mit Klingelton, verfällt nach 45 s
   sos: '🆘 NOTFALL – ein Kontakt braucht Hilfe. Bitte öffne thalixcrypt.', // 0.26.0 (26.10.): Notruf, ohne Name/Ort
   alarm: '🚨 NOTFALL Zuhause – bitte öffne thalixcrypt.', // 0.30.0 (03.11.): Alarmanlage, Wasser, Rauch, Tür nachts
+  // 0.38.7 (User 06.12.): amtliche Warnungen für das Zuhause – immer leise, ohne Inhalt (Einzelheiten nur Ende-zu-Ende in der App)
+  wx: '🌨️ Wetterwarnung für dein Zuhause',
+  kat: '📢 Amtliche Warnung für dein Zuhause',
 };
 // 0.14.0: Handys mit englischer App bekommen die Hinweise auf Englisch
-const TEXTS_EN = {msg: 'New message', req: 'New contact request', call: 'Incoming call', sos: '🆘 EMERGENCY – a contact needs help. Please open thalixcrypt.', alarm: '🚨 EMERGENCY at home – please open thalixcrypt.'};
+const TEXTS_EN = {msg: 'New message', req: 'New contact request', call: 'Incoming call', sos: '🆘 EMERGENCY – a contact needs help. Please open thalixcrypt.', alarm: '🚨 EMERGENCY at home – please open thalixcrypt.', wx: '🌨️ Weather warning for your home', kat: '📢 Official warning for your home'};
 // 0.28.0: Ukrainisch (App 0.101)
-const TEXTS_UK = {msg: 'Нове повідомлення', req: 'Новий запит на контакт', call: 'Вхідний дзвінок', sos: '🆘 ЕКСТРЕНА СИТУАЦІЯ – контакту потрібна допомога. Відкрий thalixcrypt.', alarm: '🚨 ТРИВОГА вдома – відкрий thalixcrypt.'};
+const TEXTS_UK = {msg: 'Нове повідомлення', req: 'Новий запит на контакт', call: 'Вхідний дзвінок', sos: '🆘 ЕКСТРЕНА СИТУАЦІЯ – контакту потрібна допомога. Відкрий thalixcrypt.', alarm: '🚨 ТРИВОГА вдома – відкрий thalixcrypt.', wx: '🌨️ Попередження про погоду для твого дому', kat: '📢 Офіційне попередження для твого дому'};
 
 // Schickt den Weckruf an ein Handy. Ergebnis: 'ok' | 'gone' (Adresse ungültig → löschen) | 'error'
 // badge (0.27.0): Zahl am App-Symbol – iPhone aps.badge, Android notification_count (Samsung & Co. zeigen sie am Symbol)
 // quiet (0.36.0): Erinnerung an Ungelesenes – ersetzt den Nachrichten-Hinweis, ohne Ton (Android-Kanal „reminders“, iPhone passiv)
-async function sendOne(fcmToken, kind, text, lang, badge, quiet = false) {
+// prominent (0.38.6, User 05.12.: „Zuhause ausgefallen muss sofort und dick auf dem Handy erscheinen, aber leise – kein
+// Alarm im Haus“): normaler Nachrichten-Kanal (kurzer Hinweiston, oben eingeblendet), iPhone zusätzlich „zeitkritisch“
+// (kommt auch bei Fokus/Nicht stören durch, sofern erlaubt) – KEIN lauter Anruf-Kanal
+async function sendOne(fcmToken, kind, text, lang, badge, quiet = false, prominent = false) {
+  const urgent = kind === 'call' || kind === 'sos' || kind === 'alarm';
   const res = await fetch(`https://fcm.googleapis.com/v1/projects/${key.project_id}/messages:send`, {
     method: 'POST',
     headers: {'Content-Type': 'application/json', Authorization: `Bearer ${await accessToken()}`},
@@ -85,13 +92,13 @@ async function sendOne(fcmToken, kind, text, lang, badge, quiet = false) {
         apns: {
           // apns-collapse-id (21.10.): neuer Hinweis ersetzt den vorigen derselben Art – wie „tag“ bei Android, sonst stapeln sie sich
           headers: {'apns-priority': '10', 'apns-collapse-id': 'thalixcrypt-' + kind, ...(kind === 'call' ? {'apns-expiration': String(Math.floor(Date.now() / 1000) + 45)} : {})},
-          payload: {aps: {...(quiet ? {'interruption-level': 'passive'} : {sound: 'default'}), 'content-available': 1, 'thread-id': 'thalixcrypt-' + kind, ...(kind === 'call' || kind === 'sos' || kind === 'alarm' ? {'interruption-level': 'time-sensitive'} : {}), ...(Number.isInteger(badge) ? {badge} : {})}},
+          payload: {aps: {...(quiet ? {'interruption-level': 'passive'} : {sound: 'default'}), 'content-available': 1, 'thread-id': 'thalixcrypt-' + kind, ...(urgent || prominent ? {'interruption-level': 'time-sensitive'} : {}), ...(Number.isInteger(badge) ? {badge} : {})}},
         },
         android: {
           priority: 'HIGH',
           ttl: kind === 'call' ? '45s' : kind === 'update' ? '604800s' : '86400s',
           notification: {
-            channel_id: quiet ? 'reminders' : kind === 'call' || kind === 'sos' || kind === 'alarm' ? 'calls' : 'messages', // SOS: lauter Anruf-Kanal
+            channel_id: quiet ? 'reminders' : urgent ? 'calls' : 'messages', // SOS: lauter Anruf-Kanal
             tag: 'thalixcrypt-' + kind, // ersetzt den vorigen Hinweis statt zu stapeln
             ...(quiet ? {} : {sound: 'default', default_vibrate_timings: true}),
             icon: 'ic_stat_orbicrypt',
@@ -128,8 +135,39 @@ async function sendCallRing(fcmToken) {
   const code = JSON.stringify(body.error || {});
   return res.status === 404 || code.includes('UNREGISTERED') ? 'gone' : 'error';
 }
+// Amtliche Warnungen (0.40.0): an ein Thema („nina_<kreis>_<art>_<sprache>“) statt an ein Handy – wer das Thema
+// abonniert hat, weiß nur Google, nicht wir. Öffentlicher Inhalt (Überschrift von warnung.bund.de), normaler Ton.
+async function sendTopic(topic, {title, body, tag, data}) {
+  if (!key) {
+    return 'off';
+  }
+  const collapse = 'nina-' + crypto.createHash('sha1').update(tag).digest('hex').slice(0, 20);
+  const res = await fetch(`https://fcm.googleapis.com/v1/projects/${key.project_id}/messages:send`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Authorization: `Bearer ${await accessToken()}`},
+    body: JSON.stringify({
+      message: {
+        topic,
+        notification: {title, body},
+        data,
+        apns: {headers: {'apns-priority': '10', 'apns-collapse-id': collapse}, payload: {aps: {sound: 'default', 'thread-id': 'thalixcrypt-nina'}}},
+        android: {
+          priority: 'HIGH',
+          ttl: '43200s',
+          notification: {channel_id: 'messages', tag: collapse, sound: 'default', default_vibrate_timings: true, icon: 'ic_stat_orbicrypt', color: '#BDFC4D'},
+        },
+      },
+    }),
+  });
+  if (!res.ok) {
+    throw new Error('fcm ' + res.status);
+  }
+  return 'ok';
+}
+
 module.exports = {
   enabled: () => !!key,
   sendOne,
   sendCallRing,
+  sendTopic,
 };

@@ -39,7 +39,7 @@ import {TTL_OPTIONS, TTL_DEFAULT, ttlLabel} from '../messaging/envelope';
 import {PhotoBubble, PhotoViewer, PhotoSendSheet, type ViewerPhoto, type SendPhoto} from '../components/PhotoBubble';
 import {pickPhoto, pickPhotos, pastePhoto, waitPastedImage, stopPastedImage, clipboardNewImage, clipboardHandled, clipboardStampNow, copyImage, photoUri, saveToGallery, PHOTO_TEXTS} from '../lib/photo';
 import {MediaBody} from '../components/MediaBody';
-import {kbAfterSend} from '../lib/uiPrefs';
+import {kbAfterSend, clipOfferOn} from '../lib/uiPrefs';
 import {chatIdOf} from '../messaging/useMessenger';
 import {accText, mapLink, nativeMapLink} from '../lib/location';
 import LinkText, {MentionLook} from '../components/LinkText';
@@ -383,6 +383,14 @@ export default function ConversationScreen({route, navigation}: Props) {
   const [showDown, setShowDown] = useState(false);
   const [demoMessages, setMessages] = useState<Message[]>(chat.messages);
   const messages = isReal ? live.messages : demoMessages;
+  // Einstieg bei der ersten ungelesenen Nachricht (User 08.12., Entwurf docs/entwuerfe/ungelesen-einstieg.png):
+  // beim Öffnen gemerkt, bevor der Chat als gelesen gilt; Linie „n neue Nachrichten“ darüber
+  const [firstNew] = useState(() => {
+    const n = live.unread || 0;
+    const incoming = live.messages.filter(m => !m.fromMe && (m.kind ?? 'text') !== 'info');
+    return n > 0 && incoming.length ? {id: incoming[Math.max(0, incoming.length - n)].id, n: Math.min(n, incoming.length)} : null;
+  });
+  const [newBelow, setNewBelow] = useState(0); // Zahl am Pfeil: neue Nachrichten unterhalb der sichtbaren
   // angefangene Nachricht bleibt beim Verlassen des Chats erhalten (27.10.) – nicht während des Bearbeitens
   const [draft, setDraft] = useState(() => getDraft(chat.id));
   useEffect(() => {
@@ -433,6 +441,34 @@ export default function ConversationScreen({route, navigation}: Props) {
       }).reverse(), // umgedrehte Liste: neueste zuerst = ganz unten
     [messages, isReal],
   );
+
+  // erste ungelesene Nachricht beim Öffnen oben zeigen – nur wenn es mehr als ein paar sind (sonst bleibt alles unten)
+  const firstNewIdx = firstNew ? items.findIndex(m => m.id === firstNew.id) : -1;
+  const firstNewIdxRef = useRef(firstNewIdx);
+  firstNewIdxRef.current = firstNewIdx;
+  const jumpedRef = useRef(false);
+  useEffect(() => {
+    if (jumpedRef.current || !firstNew || firstNewIdx < 0) {
+      return;
+    }
+    jumpedRef.current = true;
+    if (firstNew.n <= 3) {
+      return;
+    }
+    setNewBelow(firstNewIdx + 1);
+    const tm = setTimeout(() => listRef.current?.scrollToIndex({index: firstNewIdx, viewPosition: 1, animated: false}), 80);
+    return () => clearTimeout(tm);
+  }, [firstNew, firstNewIdx]);
+  const onViewable = useRef(({viewableItems}: {viewableItems: Array<{index?: number | null}>}) => {
+    const idx = firstNewIdxRef.current;
+    if (idx < 0) {
+      return;
+    }
+    const min = Math.min(...viewableItems.map(v => v.index ?? Infinity));
+    if (min !== Infinity) {
+      setNewBelow(b => Math.min(b, min, idx + 1)); // Zahl sinkt beim Lesen, steigt nicht wieder
+    }
+  }).current;
 
   // @-Erwähnen in Gruppen (04.11.): Liste über dem Eingabefeld, gesendet wird der echte Username
   const mentionMembers = useMemo<Member[]>(
@@ -590,7 +626,8 @@ export default function ConversationScreen({route, navigation}: Props) {
       const id = newMediaId();
       const r = await pickFile(id);
       if (r.status === 'ok') {
-        messenger.sendMedia(chat.id, {m: 'file', ...(r.big ? {bigId: id, key: r.key} : {data: r.data}), n: r.name, mt: r.mime, sz: r.size});
+        messenger.sendMedia(chat.id, {m: 'file', ...(r.big ? {bigId: id, key: r.key} : {data: r.data}), n: r.name, mt: r.mime, sz: r.size, reply: replyTo ?? undefined});
+        setReplyTo(null);
       } else if (r.status === 'toolarge' || r.status === 'unavailable') {
         showToast(MEDIA_TEXTS[r.status]);
       }
@@ -607,10 +644,16 @@ export default function ConversationScreen({route, navigation}: Props) {
       }
       const chatId = chat.id;
       const send = messenger.sendMedia;
+      let reply = replyTo ?? undefined; // Antwort hängt am ersten fertigen Video
+      setReplyTo(null);
       addVideos(
         chatId,
         jobs,
-        (r, id) => send(chatId, {m: 'video', ...(r.big ? {bigId: id, key: r.key} : {data: r.data}), n: r.name, mt: r.mime, sz: r.size, d: r.ms, w: r.width, h: r.height, th: r.thumb}),
+        (r, id) => {
+          const q = reply;
+          reply = undefined;
+          send(chatId, {m: 'video', ...(r.big ? {bigId: id, key: r.key} : {data: r.data}), n: r.name, mt: r.mime, sz: r.size, d: r.ms, w: r.width, h: r.height, th: r.thumb, reply: q});
+        },
         why => showToast(why === 'toolarge' ? MEDIA_TEXTS.toolarge : t('Ein Video konnte nicht vorbereitet werden.')),
       );
     };
@@ -708,6 +751,9 @@ export default function ConversationScreen({route, navigation}: Props) {
   const [clipOffer, setClipOffer] = useState(false);
   const [pickText, setPickText] = useState<string | null>(null);
   const checkClip = React.useCallback(() => {
+    if (!clipOfferOn()) {
+      return; // Leiste abgeschaltet (Standard seit 06.12.)
+    }
     clipboardNewImage().then(setClipOffer).catch(() => {});
   }, []);
   useEffect(() => {
@@ -914,10 +960,21 @@ export default function ConversationScreen({route, navigation}: Props) {
       ) : (
         bubble
       );
+    const newLine =
+      firstNew && firstNew.id === item.id ? (
+        <View style={styles.newLine}>
+          <View style={[styles.newLineBar, {backgroundColor: accent + '88'}]} />
+          <Text style={[styles.newLineText, {color: accent}]}>
+            {firstNew.n === 1 ? t('1 neue Nachricht') : t('{n} neue Nachrichten', {n: firstNew.n})}
+          </Text>
+          <View style={[styles.newLineBar, {backgroundColor: accent + '88'}]} />
+        </View>
+      ) : null;
     // in einer View, damit die umgedrehte Liste Tageszeile und Nachricht nicht vertauscht
-    return item.dayHeader ? (
+    return item.dayHeader || newLine ? (
       <View>
-        <Text style={styles.day}>{item.dayHeader}</Text>
+        {item.dayHeader ? <Text style={styles.day}>{item.dayHeader}</Text> : null}
+        {newLine}
         {body}
       </View>
     ) : (
@@ -976,10 +1033,23 @@ export default function ConversationScreen({route, navigation}: Props) {
             {senderLook(item.from).name}
           </Text>
         ) : null;
-      if (photoSender) {
+      // Foto als Antwort (15.12.): Zitat über dem Foto
+      const photoQuote = item.reply ? (
+        <View style={[styles.photoQuote, mine && styles.alignRight]}>
+          <QuoteBox
+            quote={item.reply}
+            name={quoteName(item.reply.from)}
+            color={quoteColor(item.reply.from)}
+            photo={quotePhoto(item.reply)}
+            onPress={item.reply.id ? () => jumpTo(item.reply?.id) : undefined}
+          />
+        </View>
+      ) : null;
+      if (photoSender || photoQuote) {
         return (
-          <View style={chips ? styles.photoWithReactions : styles.photoWithSender}>
+          <View style={[chips ? styles.photoWithReactions : styles.photoWithSender, mine && styles.alignRight]}>
             {photoSender}
+            {photoQuote}
             {photoBubble}
             {chips}
           </View>
@@ -1450,6 +1520,7 @@ export default function ConversationScreen({route, navigation}: Props) {
         keyExtractor={item => item.id}
         contentContainerStyle={styles.list}
         onScroll={e => setShowDown(e.nativeEvent.contentOffset.y > 250)}
+        onViewableItemsChanged={onViewable}
         scrollEventThrottle={100}
         keyboardShouldPersistTaps="handled"
         ListFooterComponent={
@@ -1537,6 +1608,11 @@ export default function ConversationScreen({route, navigation}: Props) {
           <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
             <Path d="M12 5v13M6 12l6 6 6-6" stroke={accent} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
           </Svg>
+          {newBelow > 0 && (
+            <View style={[styles.downBadge, {backgroundColor: accent}]}>
+              <Text style={styles.downBadgeText}>{newBelow}</Text>
+            </View>
+          )}
         </Pressable>
       )}
       </View>
@@ -1590,7 +1666,8 @@ export default function ConversationScreen({route, navigation}: Props) {
           onCancel={() => setRecording(false)}
           onSend={(data, ms) => {
             setRecording(false);
-            messenger.sendMedia(chat.id, {m: 'voice', data, d: ms, mt: 'audio/mp4', sz: Math.round((data.length * 3) / 4)});
+            messenger.sendMedia(chat.id, {m: 'voice', data, d: ms, mt: 'audio/mp4', sz: Math.round((data.length * 3) / 4), reply: replyTo ?? undefined});
+            setReplyTo(null);
           }}
         />
       ) : (
@@ -1646,7 +1723,8 @@ export default function ConversationScreen({route, navigation}: Props) {
             onCancel={() => setRecording(false)}
             onSend={(data, ms) => {
               setRecording(false);
-              messenger.sendMedia(chat.id, {m: 'voice', data, d: ms, mt: 'audio/mp4', sz: Math.round((data.length * 3) / 4)});
+              messenger.sendMedia(chat.id, {m: 'voice', data, d: ms, mt: 'audio/mp4', sz: Math.round((data.length * 3) / 4), reply: replyTo ?? undefined});
+              setReplyTo(null);
             }}
           />
         ) : (
@@ -1744,11 +1822,13 @@ export default function ConversationScreen({route, navigation}: Props) {
           if (p) {
             listRef.current?.scrollToOffset({offset: 0, animated: true});
             const ids = [chat.id, ...also];
+            const reply = replyTo ?? undefined; // Antwort (15.12.): nur erstes Foto, nur in diesem Chat
+            setReplyTo(null);
             (async () => {
               // Bildunterschrift am ersten Foto; jeder Chat bekommt eigene Nachrichten in derselben Reihenfolge
               for (const [i, ph] of p.items.entries()) {
                 for (const id of ids) {
-                  await messenger.sendPhoto(id, ph.data, ph.w, ph.h, i === 0 ? caption : undefined);
+                  await messenger.sendPhoto(id, ph.data, ph.w, ph.h, i === 0 ? caption : undefined, i === 0 && id === chat.id ? reply : undefined);
                 }
               }
             })();
@@ -2210,6 +2290,7 @@ const styles = StyleSheet.create({
   photoWithReactions: {alignSelf: 'flex-start', marginBottom: 12},
   photoWithSender: {alignSelf: 'flex-start'},
   photoSender: {marginLeft: 6, marginBottom: 3},
+  photoQuote: {maxWidth: 260, marginBottom: 4},
   reactRowPhoto: {bottom: -4},
   reactChip: {fontSize: 14, color: colors.textPrimary, marginHorizontal: 2},
   emojiRow: {flexDirection: 'row', justifyContent: 'space-between', marginBottom: 14},
@@ -2269,6 +2350,11 @@ const styles = StyleSheet.create({
 
   list: {paddingHorizontal: 14, paddingTop: 14, paddingBottom: 12},
   listWrap: {flex: 1},
+  newLine: {flexDirection: 'row', alignItems: 'center', gap: 8, marginVertical: 10, paddingHorizontal: 4},
+  newLineBar: {flex: 1, height: 1},
+  newLineText: {fontSize: 12, fontWeight: '700'},
+  downBadge: {position: 'absolute', top: -7, right: -7, minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center'},
+  downBadgeText: {color: colors.background, fontSize: 11, fontWeight: '800'},
   downButton: {
     position: 'absolute',
     right: 16,

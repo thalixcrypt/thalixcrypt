@@ -963,7 +963,7 @@ class MediaModule: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDel
       if p.isFinished { DispatchQueue.main.async { self.observers[name] = nil; self.sizeGuards[name] = nil } }
     }
     if !upload {
-      // 0.140 (Fable-Prüfung 03.12.): auch ohne Längenangabe des Servers nie mehr als erlaubt herunterladen
+      // 0.140 (Sicherheitsprüfung 03.12.): auch ohne Längenangabe des Servers nie mehr als erlaubt herunterladen
       sizeGuards[name] = task.observe(\.countOfBytesReceived) { t, _ in
         if t.countOfBytesReceived > Int64(MediaModule.bigMax + 2 * 1024 * 1024) {
           t.cancel()

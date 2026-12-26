@@ -521,6 +521,17 @@ export function BookIcon({size = 18, color = '#fff', strokeWidth = 2}: IconProps
     </Svg>
   );
 }
+// KI-Assistent (12.12.): Roboterkopf mit Antenne
+export function RobotIcon({size = 18, color = '#fff', strokeWidth = 2}: IconProps) {
+  return (
+    <Svg {...base(size)}>
+      <Rect x={4} y={8} width={16} height={12} rx={3} {...lineOf(color, strokeWidth)} />
+      <Path d="M12 8V4M9 16h6" {...lineOf(color, strokeWidth)} />
+      <Circle cx={9} cy={13} r={1.2} fill={color} />
+      <Circle cx={15} cy={13} r={1.2} fill={color} />
+    </Svg>
+  );
+}
 export function MailIcon({size = 18, color = '#fff', strokeWidth = 2}: IconProps) {
   return (
     <Svg {...base(size)}>

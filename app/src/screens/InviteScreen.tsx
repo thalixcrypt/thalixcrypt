@@ -5,6 +5,7 @@ import {View, Text, Pressable, StyleSheet, ActivityIndicator} from 'react-native
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '../navigation/types';
+import ThemeBg from '../components/ThemeBg';
 import {colors} from '../theme/colors';
 import ScreenHeader from '../components/ScreenHeader';
 import {LockLineIcon} from '../components/icons';
@@ -81,6 +82,7 @@ export default function InviteScreen({route, navigation}: Props) {
 
   return (
     <View style={[styles.container, {paddingTop: insets.top + 6, paddingBottom: insets.bottom + 24}]}>
+      <ThemeBg />
       <ScreenHeader title={t('Einladung')} onBack={() => navigation.goBack()} />
       <View style={styles.body}>
         {!info && !error && <ActivityIndicator color={colors.neonGreen} size="large" />}

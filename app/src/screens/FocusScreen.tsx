@@ -5,6 +5,7 @@ import {View, Text, Pressable, StyleSheet, ScrollView} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '../navigation/types';
+import ThemeBg from '../components/ThemeBg';
 import {colors} from '../theme/colors';
 import {t} from '../lib/i18n';
 import {applyFocus, type Focus} from '../lib/uiPrefs';
@@ -28,7 +29,7 @@ export default function FocusScreen({navigation}: Props) {
 
   const done = () => {
     applyFocus(pick);
-    navigation.reset({index: pick === 'home' ? 1 : 0, routes: pick === 'home' ? [{name: 'Chats'}, {name: 'Home', params: {tab: true}}] : [{name: 'Chats'}]} as never);
+    navigation.reset({index: pick === 'home' ? 1 : 0, routes: pick === 'home' ? [{name: 'Chats', params: {tab: true}}, {name: 'Home', params: {tab: true}}] : [{name: 'Chats', params: {tab: true}}]} as never);
   };
 
   const icon = (v: Focus, on: boolean) => {
@@ -38,6 +39,7 @@ export default function FocusScreen({navigation}: Props) {
 
   return (
     <View style={[styles.container, {paddingTop: insets.top + 24, paddingBottom: insets.bottom + 20}]}>
+      <ThemeBg />
       <ScrollView contentContainerStyle={styles.scroll}>
         <Text style={styles.title}>{t('Wofür willst du thalixcrypt nutzen?')}</Text>
         <Text style={styles.intro}>{t('Du kannst das jederzeit in den Einstellungen ändern.')}</Text>

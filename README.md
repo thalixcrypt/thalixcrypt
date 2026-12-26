@@ -19,10 +19,10 @@
 <p align="center">
   <img src="screenshots/chats.jpg" width="185" alt="Chats">&nbsp;
   <img src="screenshots/home.jpg" width="185" alt="Your home">&nbsp;
-  <img src="screenshots/alarm.jpg" width="185" alt="Burglar alarm">&nbsp;
+  <img src="screenshots/alarm.jpg" width="185" alt="Alarm: time to leave">&nbsp;
   <img src="screenshots/water.jpg" width="185" alt="Water leak">
 </p>
-<p align="center"><sub>Chats · Your home · Burglar alarm · Water leak</sub></p>
+<p align="center"><sub>Chats · Your home · Alarm: time to leave · Water leak</sub></p>
 
 <p align="center"><a href="https://thalixcrypt.de">thalixcrypt.de</a> · <a href="#deutsch">Deutsch</a></p>
 
@@ -64,6 +64,7 @@ Code: `homeassistant/hermes/` and `homeassistant/openclaw/`. More: https://thali
 - Code is published with a delay: a version's source appears when the next version is released (at most about eight weeks later); security fixes once most users have updated.
 - Bug reports and ideas are welcome (issues or `@support` in the app); we do not accept code contributions for now.
 - License: AGPL-3.0. The name and logo “thalixcrypt” are not covered by the license – see [TRADEMARK.md](TRADEMARK.md).
+- Postcode and district data for warnings: GeoNames (CC BY 4.0, geonames.org).
 - Code comments are mostly in German. Build instructions: see the German section below.
 
 ---
@@ -133,4 +134,4 @@ Code: **GNU Affero General Public License v3.0** – siehe [LICENSE](LICENSE).
 Wer einen veränderten Server für andere betreibt, muss ihnen den Quelltext anbieten (AGPL §13) – der Server leitet dafür `/source` auf die Adresse aus `CIPHER_SOURCE_URL` um.
 Name und Logo „thalixcrypt“ (auch die Logo-Bilddateien) sind davon ausgenommen – siehe [TRADEMARK.md](TRADEMARK.md).
 
-Verwendete Bausteine anderer Projekte stehen unter MIT, Apache 2.0, BSD, ISC oder ähnlichen freien Lizenzen; die vollständige Liste zeigt die App unter Einstellungen → Open-Source-Lizenzen.
+Verwendete Bausteine anderer Projekte stehen unter MIT, Apache 2.0, BSD, ISC oder ähnlichen freien Lizenzen; die vollständige Liste zeigt die App unter Einstellungen → Open-Source-Lizenzen. Postleitzahlen und Landkreise für die Warnungen: GeoNames (CC BY 4.0, geonames.org).

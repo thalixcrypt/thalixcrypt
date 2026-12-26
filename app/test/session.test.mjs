@@ -176,7 +176,7 @@ await step('Verifizieren wird gespeichert; neuer Schlüssel → Warnung, und bei
   assert.equal(r[0].kind, 'failed');
   await anna.s.open('ben', env(), REKEY, () => {});
   assert.equal((await anna.s.trust('ben')).verified, true, 'Rekey allein hebt nichts auf');
-  // Fable-Prüfung 18.11.: Ben war grün geprüft → mit dem neuen Schlüssel geht NICHTS raus, bis Anna bestätigt
+  // Sicherheitsprüfung 18.11.: Ben war grün geprüft → mit dem neuen Schlüssel geht NICHTS raus, bis Anna bestätigt
   await assert.rejects(anna.s.seal('ben', p0('neu')), e => e instanceof KeyChangedError);
   assert.deepEqual(await anna.s.trust('ben'), {e2e: true, verified: false, changed: true, held: true});
   assert.deepEqual(anna.changes, ['ben']);
@@ -188,7 +188,7 @@ await step('Verifizieren wird gespeichert; neuer Schlüssel → Warnung, und bei
   assert.equal((await deliver(anna, ben, s))[0].payload, p0('neu'));
 });
 
-await step('Nicht geprüfter Kontakt mit neuem Schlüssel: auch hier erst nach Bestätigung senden (0.140, Fable 03.12.)', async () => {
+await step('Nicht geprüfter Kontakt mit neuem Schlüssel: auch hier erst nach Bestätigung senden (0.140, Prüfung 03.12.)', async () => {
   ben.wipe(); await ben.upload();
   await anna.s.open('ben', env(), REKEY, () => {});
   await assert.rejects(anna.s.seal('ben', p0('trotzdem')), e => e instanceof KeyChangedError);
@@ -227,7 +227,7 @@ await step('Altes Willkommen nach „Schlüssel neu“ wieder eingespielt → ab
   assert.equal((await fritz.s.open('eva', env(), w.payload, () => {})).kind, 'failed', 'alte Nachricht → nicht lesbar');
 });
 
-await step('Willkommen erneut zugestellt, während die Verbindung läuft → abgelehnt, alte Nachricht nicht nochmal (0.140, Fable 03.12.)', async () => {
+await step('Willkommen erneut zugestellt, während die Verbindung läuft → abgelehnt, alte Nachricht nicht nochmal (0.140, Prüfung 03.12.)', async () => {
   const gus = phone('gus'), hana = phone('hana');
   await gus.upload(1); await hana.upload(1);
   for (const v of hana.own.values()) v.lastResort = true;

@@ -35,8 +35,8 @@ export type Content =
   | {t: 'ha-scan-res'; r: ScanResult} // Bot → App: Zwischenstand/Ergebnis der Suche (interaktiv, App fragt bei Bedarf neu)
   | {t: 'ha-rules-req'} // App → Bot: Benachrichtigungs-Regeln (03.11.), App fragt bei jedem Öffnen der Seite = Nachhol-Weg
   | {t: 'ha-rules'; r: HaRulesView} // Bot → App: Regeln + wer zur Auswahl steht (nicht gespeichert)
-  | {t: 'ha-rules-set'; rules: HaRule[]} // App → Bot: geänderte Regeln; Bot antwortet mit ha-rules (App wiederholt, bis die neue Fassung da ist)
-  | {t: 'ha-arm'; on: boolean} // App → Bot: Alarmanlage ein/aus (03.11.); Antwort = ha-state mit Eintrag k 'thx' (App wiederholt bei Ausbleiben)
+  | {t: 'ha-rules-set'; rules: HaRule[]; ac?: AlarmCfg} // ac = Einstellungen der Alarmanlage (19.12., nur Verwalter). App → Bot: geänderte Regeln; Bot antwortet mit ha-rules (App wiederholt, bis die neue Fassung da ist)
+  | {t: 'ha-arm'; on: boolean; m?: ArmMode} // m = Nacht/Abwesend (19.12., ältere Add-ons: immer Nacht). App → Bot: Alarmanlage ein/aus (03.11.); Antwort = ha-state mit Eintrag k 'thx' (App wiederholt bei Ausbleiben)
   | {t: 'ha-ack'; id: string; how: 'me' | 'false'} // App → Bot: „Ich kümmere mich“ / „Fehlalarm“ zu einer Notfall-Meldung; kommt die Wiederholung trotzdem, schickt die App es erneut
   | {t: 'ha-rc-req'} // App → Bot: Fernbedienung (03.11.) – welche Tasten gehen; App fragt bei jedem Öffnen und nach dem Anlernen = Nachhol-Weg
   | {t: 'ha-rc'; r: RcView} // Bot → App: Tasten pro Gerät + Ergebnis des Anlernens (nicht gespeichert)
@@ -55,6 +55,9 @@ export type Content =
   | {t: 'ha-radio'; r: RadioSet} // App → Bot: Radio an/aus, umbenennen, neu suchen (24.11.); Antwort ha-say-st. Nachhol-Weg: zeigt die Liste die Änderung nicht, schickt die App erneut (max. 3)
   | {t: 'ha-kind'; id: string; k: 'door' | 'window'} // App → Bot: neuer Kontakt (meldet nur „Öffnung“) ist Tür/Fenster (24.11.); Antwort ha-state. Nachhol-Weg: steht er danach noch als Öffnung drin, schickt die App erneut (max. 3)
   | {t: 'ha-err'; e: HomeErrKind; n?: string; m?: string} // Bot → App (24.11.): ha = Add-on erreicht Home Assistant nicht (kommt bei jeder Anfrage erneut = Nachhol-Weg), cmd = Befehl fehlgeschlagen, deny = Befehl abgelehnt (beides nur Hinweis; geht er verloren, sieht man am Stand, dass sich nichts geändert hat)
+  | {t: 'ha-mon-req'} // App → Bot: Überwachung intern (14.12.), App fragt bei jedem Öffnen der Seite = Nachhol-Weg
+  | {t: 'ha-mon'; v: MonView} // Bot → App: Stand der Überwachung (nicht gespeichert)
+  | {t: 'ha-mon-set'; s: MonSet} // App → Bot: Auswahl ändern; App schickt erneut, solange ha-mon die Änderung nicht zeigt (max. 3)
   | {t: 'ha-gone'} // Bot → App: du wurdest aus diesem Zuhause entfernt (Nachhol-Weg: Bot antwortet so auf jede Zuhause-Anfrage von dir)
   | CallSignal // Anruf-Vermittlung (0.33), nur Ende-zu-Ende angenommen
   | AvatarMsg // Profilbild (0.37): Fotofach-Kennung + Schlüssel, oder entfernt
@@ -65,8 +68,9 @@ import type {CallSignal} from '../calls/callManager';
 import {validHaNet, validHaState, validScan, type HaNetDev, type HaState, type HaCmd, type ScanResult} from '../home/haModel';
 import {validFamSet, validFamView, type FamSet, type FamView} from '../home/haFamily';
 import {validRadioSet, validSayReq, validSayView, type RadioSet, type SayReq, type SayView} from '../home/haSay';
+import {validMonSet, validMonView, type MonSet, type MonView} from '../home/haMon';
 import type {HomeErrKind} from '../home/homeStore';
-import {validHomeAlarm, validHomeNotes, validRules, validRulesView, type HaRule, type HaRulesView, type HomeAlarm, type HomeNote} from '../home/haRules';
+import {validAlarmCfg, validHomeAlarm, validHomeNotes, validRules, validRulesView, type AlarmCfg, type ArmMode, type HaRule, type HaRulesView, type HomeAlarm, type HomeNote} from '../home/haRules';
 
 const PREFIX = 'p0:';
 
@@ -269,10 +273,10 @@ export function open(payload: string): Content | null {
     }
     if (c && c.t === 'ha-rules-set' && Array.isArray(c.rules)) {
       // Personen prüft der Bot gegen seine Liste; hier nur Form und Größe
-      return {t: 'ha-rules-set', rules: validRules(c.rules, [...new Set(c.rules.flatMap((r: any) => (Array.isArray(r?.u) ? r.u : [])).filter((x: unknown) => typeof x === 'string').map((x: string) => x.toLowerCase().slice(0, 30)))].slice(0, 20) as string[], '')};
+      return {t: 'ha-rules-set', rules: validRules(c.rules, [...new Set(c.rules.flatMap((r: any) => (Array.isArray(r?.u) ? r.u : [])).filter((x: unknown) => typeof x === 'string').map((x: string) => x.toLowerCase().slice(0, 30)))].slice(0, 20) as string[], ''), ...(c.ac ? {ac: validAlarmCfg(c.ac)} : {})};
     }
     if (c && c.t === 'ha-arm' && typeof c.on === 'boolean') {
-      return {t: 'ha-arm', on: c.on};
+      return {t: 'ha-arm', on: c.on, ...(c.m === 'away' || c.m === 'night' ? {m: c.m} : {})};
     }
     if (c && c.t === 'ha-ack' && typeof c.id === 'string' && (c.how === 'me' || c.how === 'false')) {
       return {t: 'ha-ack', id: c.id.slice(0, 40), how: c.how};
@@ -317,6 +321,17 @@ export function open(payload: string): Content | null {
     }
     if (c && c.t === 'ha-kind' && typeof c.id === 'string' && /^binary_sensor\.[a-z0-9_]{1,80}$/.test(c.id) && (c.k === 'door' || c.k === 'window')) {
       return {t: 'ha-kind', id: c.id, k: c.k};
+    }
+    if (c && c.t === 'ha-mon-req') {
+      return {t: 'ha-mon-req'};
+    }
+    if (c && c.t === 'ha-mon') {
+      const v = validMonView(c.v);
+      return v ? {t: 'ha-mon', v} : null;
+    }
+    if (c && c.t === 'ha-mon-set') {
+      const m = validMonSet(c.s);
+      return m ? {t: 'ha-mon-set', s: m} : null;
     }
     if (c && c.t === 'ha-err' && (c.e === 'ha' || c.e === 'cmd' || c.e === 'deny')) {
       return {t: 'ha-err', e: c.e, ...(typeof c.n === 'string' ? {n: c.n.slice(0, 40)} : {}), ...(typeof c.m === 'string' ? {m: c.m.slice(0, 120)} : {})};

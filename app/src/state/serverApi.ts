@@ -147,7 +147,7 @@ export async function getHealth() {
 
 // --- Nutzer-Zähler: Anzahl aller Konten (ab Server 0.7.1, ohne Anmeldung, keine Namen)
 export async function getUserCount() {
-  return call<{users: number}>('/api/stats/users');
+  return call<{users: number; humans?: number}>('/api/stats/users'); // humans ab Server 0.38.5
 }
 
 // --- Rettungsschlüssel nachträglich festlegen (ab Server 0.7.2, Konten ohne 12 Wörter)

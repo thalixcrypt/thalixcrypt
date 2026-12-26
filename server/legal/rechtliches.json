@@ -176,7 +176,7 @@
         "• Zuhause (Home Assistant): Wenn du ein Zuhause verbindest, merkt sich der Server, welche Kontakte benachrichtigt werden, falls das Zuhause nicht mehr erreichbar ist. Bis du die Verbindung trennst.",
         "Nicht gespeichert werden: Inhalte deiner Nachrichten im Klartext, Telefonnummer, E-Mail-Adresse, Adressbuch, Standort. Der Server schreibt keine IP-Adressen und keine Benutzernamen in seine Protokolle.",
         "Für die Anzeige „Aktuell nutzen … Menschen thalixcrypt“ gibt der Server nur die Gesamtzahl der Konten heraus.",
-        "Besucherzähler der Webseite (thalixcrypt.de / thalixcrypt.com): Gespeichert wird nur die Gesamtzahl der Besuche. Damit ein Besuch am selben Tag nicht mehrfach zählt, bildet der Server aus der IP-Adresse und einem täglich neuen Zufallswert einen nicht umkehrbaren Prüfwert – nur im Arbeitsspeicher, spätestens um Mitternacht gelöscht. Weder IP-Adresse noch Prüfwert werden gespeichert, es werden keine Cookies gesetzt und nichts auf deinem Gerät abgelegt."
+        "Besucherzähler der Webseite (thalixcrypt.de / thalixcrypt.com): Damit ein Besuch am selben Tag nicht mehrfach zählt, bildet der Server aus der IP-Adresse und einem täglich neuen Zufallswert einen nicht umkehrbaren Prüfwert – nur im Arbeitsspeicher, spätestens um Mitternacht gelöscht. Weder IP-Adresse noch Prüfwert werden gespeichert. Beim ersten Besuch am Tag zählen wir außerdem, über welche Website du gekommen bist (nur deren Name, z. B. „google.de“ – nicht die vollständige Adresse der vorherigen Seite), auf welcher unserer Seiten du gelandet bist, welche Sprache in deinem Browser eingestellt ist (z. B. „de-DE“) und ob du ein Handy, Tablet oder einen Computer benutzt. Gespeichert werden davon nur die Gesamtzahl und Zählerstände pro Tag (z. B. „google.de: 12 Besuche“), die nach spätestens 400 Tagen gelöscht werden. Diese Zahlen lassen sich keiner Person zuordnen; die Auswertung sieht nur der Betreiber passwortgeschützt, sie wird nicht weitergegeben. Es werden keine Cookies gesetzt und nichts auf deinem Gerät abgelegt."
       ]
     },
     {
@@ -186,6 +186,7 @@
         "• Kamera: zum Scannen von QR-Codes, für Fotos und Videos, die du verschickst, und für Videoanrufe – nur wenn du das selbst startest.",
         "• Mikrofon: für Sprachnachrichten, Anrufe und Durchsagen – nur während du aufnimmst oder telefonierst.",
         "• Standort: nur wenn du den SOS-Notruf auslöst. Dann wird dein Standort einmal abgefragt und Ende-zu-Ende-verschlüsselt an deine Notfall-Kontakte geschickt. Der Server kann ihn nicht lesen und speichert ihn nicht.",
+        "• Postleitzahl für NINA-Warnungen: nur wenn du die Warnungen einschaltest. Die App rechnet daraus auf deinem Handy den Landkreis aus; die Postleitzahl selbst verlässt dein Handy nicht.",
         "• Fingerabdruck: wird vom Handy geprüft. thalixcrypt erhält nur „passt“ oder „passt nicht“.",
         "• Zwischenablage: kopierte Passwörter werden nach 30 Sekunden gelöscht."
       ]
@@ -196,6 +197,7 @@
         "Damit dein Handy von neuen Nachrichten erfährt, nutzen wir Firebase Cloud Messaging von Google Ireland Limited, Gordon House, Barrow Street, Dublin 4, Irland. Google erhält dabei nur die Weckruf-Adresse deines Handys und den Zeitpunkt – ohne Absender und ohne Inhalt (der Text lautet immer nur „Neue Nachricht“ bzw. „Neue Kontaktanfrage“).",
         "Eine Übermittlung in die USA ist möglich; Google ist nach dem EU-US Data Privacy Framework zertifiziert.",
         "Auf dem iPhone laufen Benachrichtigungen über den Apple Push Notification Service (Apple Distribution International Ltd., Cork, Irland); Anrufe meldet unser Server dort direkt bei Apple an. Auch Apple erhält nur die Weckruf-Adresse, den Zeitpunkt und die Art (Nachricht oder Anruf) – ohne Absender und ohne Inhalt.",
+        "Amtliche Warnungen (NINA, freiwillig): Schaltest du sie ein, meldet sich dein Handy bei Google für das Thema deines Landkreises an (z. B. „Main-Kinzig-Kreis, Gefahr und Notfall“). Google erfährt damit den Landkreis, unser Server nicht. Unser Server holt die Warnungen öffentlich beim Bundesamt für Bevölkerungsschutz (warnung.bund.de) ab und schickt jede neue Warnung an das Thema des Kreises, ohne zu wissen, wer es abonniert hat. Ausschalten meldet das Handy wieder ab.",
         "Datenschutzerklärung von Google:",
         "https://policies.google.com/privacy"
       ]
@@ -204,8 +206,9 @@
       "title": "6. Rechtsgrundlagen",
       "lines": [
         "• Betrieb des Messengers (Konto, Zustellung, Weckruf): Art. 6 Abs. 1 lit. b DSGVO (Nutzungsvertrag).",
+        "• Amtliche Warnungen (NINA): Art. 6 Abs. 1 lit. a DSGVO (Einwilligung – du schaltest sie selbst ein und jederzeit wieder aus).",
         "• Sicherheit des Servers (z. B. Schutz vor Missbrauch): Art. 6 Abs. 1 lit. f DSGVO.",
-        "• Besucherzähler der Webseite: Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse, die Reichweite der Seite zu kennen).",
+        "• Besucherzähler der Webseite: Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse, die Reichweite der Seite zu kennen und zu sehen, wie Besucher sie finden).",
         "• Meldungen über andere Nutzer und automatische Fehlermeldungen: Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse, Missbrauch zu verhindern und Fehler zu beheben).",
         "• Problem-Meldungen: Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse, Fehler der App zu beheben).",
         "• Schutz vor massenhaft angelegten Konten: Beim Anlegen eines Kontos bildet der Server aus deiner IP-Adresse einen nicht umkehrbaren Prüfwert mit täglich neuem Zufall, nur im Arbeitsspeicher, höchstens einen Tag. Die IP-Adresse selbst wird nicht gespeichert. Art. 6 Abs. 1 lit. f DSGVO."

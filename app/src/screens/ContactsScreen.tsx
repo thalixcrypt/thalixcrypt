@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // © 2026 thalixcrypt
 import React, {useMemo, useState} from 'react';
-import {View, Text, TextInput, Pressable, StyleSheet, FlatList} from 'react-native';
+import {View, Text, TextInput, Pressable, StyleSheet, FlatList, Platform} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '../navigation/types';
@@ -11,7 +11,7 @@ import SecretBanner from '../components/SecretBanner';
 import {askConfirm} from '../components/ConfirmSheet';
 import {askMute, muteKeyOf, mutedUntil} from '../lib/mute';
 import {askContactPic} from '../lib/contactPic';
-import {confirmDeleteChat} from '../components/confirmDelete';
+import {confirmDeleteContact} from '../components/confirmDelete';
 import {UserPlusIcon, ChevronLeftIcon} from '../components/icons';
 import {useAppState} from '../state/AppState';
 import Avatar from '../components/Avatar';
@@ -25,6 +25,7 @@ import ThemeBg from '../components/ThemeBg';
 type Props = NativeStackScreenProps<RootStackParamList, 'Contacts'>;
 
 // Kontakt-Übersicht (0.34, User-Entwurf 12.10.): Silhouette in der Leiste unten.
+// Gelöschte Chats (hidden, 06.12.) stehen hier weiter – der Kontakt bleibt ja.
 // Offener Bereich: nur Kontakte mit offenem Chat – wer nur im Geheimen Bereich vorkommt, taucht hier NIE auf.
 // Geheimer Bereich: entsprechend nur die geheimen Chats (lila).
 export default function ContactsScreen({navigation, route}: Props) {
@@ -84,7 +85,7 @@ export default function ContactsScreen({navigation, route}: Props) {
           label: mutedUntil(messenger.mutes, muteKeyOf(c)) ? t('Stumm aufheben') : t('Stummschalten'),
           onPress: () => askMute(c.username, muteKeyOf(c), messenger.mutes, messenger.setMute),
         },
-        {label: t('Kontakt löschen (für beide)'), style: 'danger', onPress: () => confirmDeleteChat(c, messenger.deleteChat)},
+        {label: t('Kontakt löschen (für beide)'), style: 'danger', onPress: () => setTimeout(() => confirmDeleteContact(c, messenger.deleteContact), Platform.OS === 'ios' ? 450 : 0)},
         {label: t('Blockieren'), style: 'danger', onPress: () => confirmBlock(c)},
         {label: t('Melden …'), style: 'danger', onPress: () => askReport({user: c.partner as string, name: c.username, msgs: reportMsgs(c.messages)})},
         {label: t('Abbrechen'), style: 'cancel'},

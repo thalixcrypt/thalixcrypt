@@ -30,3 +30,11 @@ export function guideUrl(g: Guide): string {
 export function openGuide(g: Guide) {
   Linking.openURL(guideUrl(g)).catch(() => {});
 }
+
+// KI-Assistent verbinden (12.12., Entwurf docs/entwuerfe/ki-agent-app.png): Anleitung /ki-agent bzw. /ai-agent.
+// Der eigene Username steht hinter dem # – diesen Teil schickt der Browser nie an den Server, die Seite trägt ihn ins Feld ein.
+export function openAgentGuide(user?: string) {
+  const de = getLang() === 'de';
+  const u = user && /^[A-Za-z0-9_.-]{1,40}$/.test(user) ? `#u=${encodeURIComponent(user)}` : '';
+  Linking.openURL(`https://thalixcrypt.de/${de ? 'ki-agent?lang=de' : 'ai-agent?lang=en'}&app=1${u}`).catch(() => {});
+}

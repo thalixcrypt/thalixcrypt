@@ -197,9 +197,8 @@ class PhotoModule(private val ctx: ReactApplicationContext) : ReactContextBaseJa
   // Optik gewechselt (0.78): App-Oberfläche neu laden, damit jede Seite die neuen Farben hat
   @ReactMethod
   fun reloadApp() {
-    com.facebook.react.bridge.UiThreadUtil.runOnUiThread {
-      (ctx.applicationContext as? com.facebook.react.ReactApplication)?.reactHost?.reload("Optik")
-    }
+    // echter Neustart statt reactHost.reload (19.12.): nach reload blieben Text-Änderungen liegen
+    com.cipher.RestartActivity.restart(ctx)
   }
 
   // Bild aus der Zwischenablage (0.74, Tester 21.10.): nur auf Knopfdruck im „+“-Menü. clipboardHasImage schaut nur

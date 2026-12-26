@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // © 2026 thalixcrypt
+import {type MonSet, type MonView} from './haMon';
 import {useSyncExternalStore} from 'react';
 import {createMMKV} from 'react-native-mmkv';
 import type {HaNetDev, HaState, ScanResult} from './haModel';
@@ -31,8 +32,11 @@ type Home = {
   say: SayView | null; sayOut: SayReq | null;
   // Fehlerhinweis vom Bot (24.11.): ha = Home Assistant nicht erreichbar (bis zum nächsten Stand), cmd/deny = Befehl ging nicht (20 s)
   err: HomeErr | null;
+  mon: MonView | null; // Überwachung intern (14.12.), nur im Speicher
+  monPending: MonSet | null; // eigene Änderung, die der Bot noch nicht bestätigt hat (Nachhol-Weg)
   // Updates (01.12.): Kennungen der offenen Updates (MMKV homeUpd) und die schon auf der Netzwerk-Seite gesehenen (homeUpdSeen)
   upd: string[]; updSeen: string[];
+  warnRead: string[]; // amtliche Warnungen, bei denen „Gelesen“ getippt wurde (06.12., MMKV homeWarnRead)
 };
 export type HomeErrKind = 'ha' | 'cmd' | 'deny';
 export type HomeErr = {e: HomeErrKind; n?: string; m?: string; at: number};
@@ -80,13 +84,13 @@ let home: Home = {
   rules: null, rulesAt: 0, rc: null, alarm: null, done: readObj<AlarmDone>('homeAlarmDone'), acked: readObj<'me' | 'false'>('homeAlarmAck'),
   offer: null, keyChanged: null, fam: null, famPending: [], welcome: null, gone: null,
   notes: null, notesSeen: store.getNumber('homeNotesSeen') ?? 0,
-  say: null, sayOut: null, err: null,
-  upd: readList('homeUpd'), updSeen: readList('homeUpdSeen'),
+  say: null, sayOut: null, err: null, mon: null, monPending: null,
+  upd: readList('homeUpd'), updSeen: readList('homeUpdSeen'), warnRead: readList('homeWarnRead'),
 };
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach(l => l());
 
-// Stand nur vom gewählten Bot. Meldet sich ein anderer Kontakt als Zuhause, wird er nur angeboten (Fable-Prüfung 18.11.:
+// Stand nur vom gewählten Bot. Meldet sich ein anderer Kontakt als Zuhause, wird er nur angeboten (Sicherheitsprüfung 18.11.:
 // vorher wurde der erste Kontakt mit Stand automatisch der Bot – ein beliebiger Kontakt hätte so Befehle und das
 // Alarm-Vollbild übernehmen können). Ist der alte Bot kein Kontakt mehr, wird er vergessen und neu gewählt.
 export function setHomeState(from: string, st: HaState, botIsContact: (bot: string) => boolean) {
@@ -135,7 +139,7 @@ export function forgetHomeBot() {
   store.remove('homeExpect');
   store.remove('homeUpd');
   store.remove('homeUpdSeen');
-  home = {...home, bot: null, st: null, got: 0, offer: null, fam: null, famPending: [], rules: null, rc: null, net: null, say: null, err: null, notes: null, upd: [], updSeen: []};
+  home = {...home, bot: null, st: null, got: 0, offer: null, fam: null, famPending: [], rules: null, rc: null, net: null, say: null, err: null, mon: null, monPending: null, notes: null, upd: [], updSeen: []};
   emit();
 }
 // Einladung eines Zuhauses angenommen (Kontaktanfrage von <name>_zuhause): sein erster Stand macht es zu meinem Zuhause
@@ -173,7 +177,7 @@ export function clearHomeNotice() {
 // 02.12. (Android-Test): Zuhause neu verbunden (z. B. Add-on neu installiert = neue Schlüssel, gleicher Name) → die Warnung
 // „Schlüssel geändert“ blockierte das Verbinden, es hing bei „Geräte werden geladen“. Wer gerade selbst auf „Verbinden“ getippt
 // hat, nimmt den neuen Schlüssel dieses Zuhauses an – so sicher wie beim allerersten Verbinden. Nur im Speicher, 15 Minuten.
-// 0.140 (Fable-Prüfung 03.12.): nur noch 5 Minuten und nur EIN Schlüsselwechsel – danach wieder Warnung (usePaired)
+// 0.140 (Sicherheitsprüfung 03.12.): nur noch 5 Minuten und nur EIN Schlüsselwechsel – danach wieder Warnung (usePaired)
 let paired: {name: string; at: number; used?: boolean} | null = null;
 export function notePaired(name: string) {
   paired = {name: name.toLowerCase(), at: Date.now()};
@@ -254,6 +258,9 @@ export function homeAlarmIn(from: string, a: HomeAlarm): 'me' | 'false' | null {
   if (home.done[a.id] && !home.done[a.id].keep) {
     return null;
   }
+  if (a.k === 'entry' && (a.till ?? 0) < Date.now()) {
+    return null; // Zeit zum Ausschalten schon vorbei – dann kommt (oder kam) der echte Alarm
+  }
   if (home.acked[a.id]) {
     return home.acked[a.id];
   }
@@ -327,6 +334,25 @@ export function markNotesSeen() {
   home = {...home, notesSeen: at};
   emit();
 }
+// Amtliche Warnungen (06.12., Entwurf docs/entwuerfe/zuhause-wetterwarnung.png Bild 2): blaue Karte oben auf Zuhause,
+// solange sie gilt (ohne Ende: einen Tag) und niemand „Gelesen“ getippt hat
+export const activeWarns = (h: Home, now = Date.now()) => {
+  const seen = new Set<string>(); // dieselbe Warnung nur einmal (ältere Add-ons legen sie nach einem Neustart evtl. doppelt an)
+  return (h.notes ?? []).filter(x => {
+    const key = `${x.k}|${x.n}|${x.wx?.from ?? ''}`;
+    if (!x.wx || h.warnRead.includes(x.id) || seen.has(key) || !(x.wx.till ? x.wx.till > now : now - x.at < 86400e3)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+};
+export function markWarnRead(id: string) {
+  const warnRead = [...home.warnRead.filter(x => x !== id), id].slice(-10);
+  store.set('homeWarnRead', JSON.stringify(warnRead));
+  home = {...home, warnRead};
+  emit();
+}
 // Zahl an der Glocke: neue Meldungen seit dem letzten Ansehen
 export const unseenNotes = (h: Home) => (h.notes ?? []).filter(x => x.at > h.notesSeen).length;
 export function closeHomeAlarm() {
@@ -341,4 +367,39 @@ export function useHome(): Home {
     },
     () => home,
   );
+}
+
+// Überwachung intern (14.12.): Stand nur vom gewählten Zuhause. Zeigt er meine Änderung, ist sie angekommen.
+const monHas = (v: MonView, p: MonSet) =>
+  (p.inet === undefined || v.inet === p.inet) && (p.wlan === undefined || v.wlan === p.wlan) && (p.loud === undefined || v.loud === p.loud) &&
+  (!p.w || (p.w.every(id => v.devs.find(d => d.id === id)?.w) && v.devs.filter(d => d.w).every(d => p.w!.includes(d.id))));
+let monTries = 0;
+export function setHomeMon(from: string, v: MonView) {
+  if (!home.bot || from.toLowerCase() !== home.bot.toLowerCase()) {
+    return;
+  }
+  const done = !home.monPending || monHas(v, home.monPending) || monTries >= 3;
+  home = {...home, mon: v, monPending: done ? null : home.monPending};
+  emit();
+}
+// eigene Änderung merken + sofort anzeigen; gibt zurück, was geschickt werden soll
+export function monChange(ch: Omit<MonSet, 'v'>): MonSet | null {
+  const m = home.mon;
+  if (!m) {
+    return null;
+  }
+  const s: MonSet = {...(home.monPending ?? {}), ...ch, v: m.v};
+  const w = s.w;
+  home = {...home, monPending: s, mon: {...m, ...(ch.inet !== undefined ? {inet: ch.inet} : {}), ...(ch.wlan !== undefined ? {wlan: ch.wlan} : {}), ...(ch.loud !== undefined ? {loud: ch.loud} : {}), devs: w ? m.devs.map(d => ({...d, w: w.includes(d.id)})) : m.devs}};
+  monTries = 0;
+  emit();
+  return s;
+}
+// noch nicht bestätigte Änderung erneut schicken (beim Öffnen und wenn ein Stand ohne sie kommt)
+export function monResend(): MonSet | null {
+  if (!home.monPending || monTries >= 3) {
+    return null;
+  }
+  monTries++;
+  return home.monPending;
 }

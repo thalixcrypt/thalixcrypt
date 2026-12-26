@@ -5,6 +5,7 @@ import {View, Text, TextInput, Pressable, StyleSheet, ScrollView, KeyboardAvoidi
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '../navigation/types';
+import ThemeBg from '../components/ThemeBg';
 import {colors} from '../theme/colors';
 import {useAppState} from '../state/AppState';
 import {changePassword, getMe} from '../state/serverApi';
@@ -81,6 +82,7 @@ export default function ChangePasswordScreen({navigation}: Props) {
 
   return (
     <KeyboardAvoidingView style={styles.container} behavior="height">
+      <ThemeBg />
       <ScrollView
         contentContainerStyle={{paddingTop: insets.top + 6, paddingBottom: insets.bottom + 30, paddingHorizontal: 18}}
         keyboardShouldPersistTaps="handled">

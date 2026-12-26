@@ -45,6 +45,11 @@ export type HaItem = {
   chk?: number; // Zeitpunkt der letzten Prüfung
   hb?: string; // 48 Zeichen = 24 h in halben Stunden: 0 erreichbar, 1 mind. ein Aussetzer, 2 keine Daten
   outs?: number[][]; // Ausfälle [von, bis] (bis 0 = läuft noch)
+  // Alarmanlage des Add-ons (k 'thx', id thx.alarm, 19.12.): am = Modus, till = Zeit zum Rausgehen bzw. Ausschalten läuft bis
+  am?: 'night' | 'away';
+  till?: number;
+  ent?: string; // Eingangstür offen (Name) – Zeit zum Ausschalten läuft
+  mo?: number; // 1 = Bewegungsmelder können mitzählen (Add-on kennt „Abwesend“)
 };
 // Geräteliste der FRITZ!Box (für „Internet sperren“ und „Wer ist zu Hause“), nur auf Anfrage (ha-net-req → ha-net)
 export type HaNetDev = {id: string; n: string; home: boolean; sw?: string; ok?: boolean};
@@ -53,7 +58,7 @@ export type HaCmd = {d: string; sv: string; e: string; x?: number | string}; // 
 
 // ---------- Add-on: aus Home Assistant den Stand bauen
 type RawState = {entity_id: string; state: string; attributes: Record<string, any>};
-type RegEntry = {entity_id: string; platform?: string; device_id?: string | null; area_id?: string | null; hidden_by?: string | null; disabled_by?: string | null; entity_category?: string | null; translation_key?: string | null};
+type RegEntry = {entity_id: string; platform?: string; device_id?: string | null; area_id?: string | null; hidden_by?: string | null; disabled_by?: string | null; entity_category?: string | null; translation_key?: string | null; unique_id?: string};
 type Device = {id: string; name?: string; name_by_user?: string | null; area_id?: string | null};
 type Area = {area_id: string; name: string};
 
@@ -124,7 +129,8 @@ export function buildHaState(states: RawState[], reg: RegEntry[], devices: Devic
         fritz.since = isFinite(ms) ? ms : undefined;
       } else if (d === 'update') {
         fritz.upd = s;
-      } else if (d === 'button' && a.device_class === 'restart') {
+      } else if (d === 'button' && a.device_class === 'restart' && tk !== 'reconnect' && !String(e.unique_id || '').endsWith('-reconnect')) {
+        // „Neu verbinden“ hat dieselbe Geräteklasse, baut aber nur das Internet neu auf – gemeint ist „Neu starten“
         fritz.restart = s.entity_id;
       } else if (d === 'switch' && tk === 'internet_access') {
         fritz.total++;
@@ -319,10 +325,12 @@ export function validHaState(x: any): HaState | null {
       ...(num(i.h) !== undefined ? {h: num(i.h)} : {}),
       ...(typeof i.v === 'string' ? {v: i.v.slice(0, 20)} : {}),
       ...(typeof i.a === 'string' && i.a ? {a: i.a.slice(0, 30)} : {}),
+      ...(i.am === 'night' || i.am === 'away' ? {am: i.am} : {}),
+      ...(typeof i.ent === 'string' ? {ent: i.ent.slice(0, 40)} : {}),
       ...(Array.isArray(i.uv) ? {uv: i.uv.filter((s: unknown) => typeof s === 'string').slice(0, 5).map((s: string) => s.slice(0, 40))} : {}),
       ...(typeof i.hb === 'string' && /^[012]{1,96}$/.test(i.hb) ? {hb: i.hb} : {}),
       ...(Array.isArray(i.outs) ? {outs: i.outs.filter((o: unknown) => Array.isArray(o) && o.length === 2 && o.every(v => num(v) !== undefined)).slice(-30).map((o: unknown[]) => o.map(v => num(v) as number))} : {}),
-      ...Object.fromEntries((['dn', 'up', 'dmax', 'umax', 'since', 'mon', 'monU', 'day', 'from', 'blk', 'pct', 'q', 'cl', 'upd', 'bad', 'bat', 'ms', 'chk'] as const).filter(k => num(i[k]) !== undefined).map(k => [k, num(i[k])])),
+      ...Object.fromEntries((['dn', 'up', 'dmax', 'umax', 'since', 'mon', 'monU', 'day', 'from', 'blk', 'pct', 'q', 'cl', 'upd', 'bad', 'bat', 'ms', 'chk', 'till', 'mo'] as const).filter(k => num(i[k]) !== undefined).map(k => [k, num(i[k])])),
     });
   }
   return {at: num(x.at) ?? Date.now(), items};

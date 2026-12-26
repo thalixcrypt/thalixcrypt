@@ -358,7 +358,7 @@ export function useNotebook({loaded, username, messenger}: {loaded: boolean; use
     if (local && !mayTouch(local, from, me)) {
       return; // fremde Kennung für eine private Notiz → ignorieren
     }
-    // Fable-Prüfung 18.11.: neue Beteiligte nimmt nur an, wer die Notiz angelegt hat (steht bei mir vorne in der Liste) –
+    // Sicherheitsprüfung 18.11.: neue Beteiligte nimmt nur an, wer die Notiz angelegt hat (steht bei mir vorne in der Liste) –
     // sonst könnte jeder Beteiligte weitere Leute eintragen, und meine Änderungen gingen ungefragt auch an sie
     const fromOwner = !!local && lc(local.shared[0] ?? '') === lc(from);
     const theirs = local && !fromOwner ? {...incoming, shared: incoming.shared.filter(x => local.shared.some(y => lc(y) === lc(x)))} : incoming;

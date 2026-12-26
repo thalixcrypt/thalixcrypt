@@ -24,6 +24,7 @@ import OrbitKey from '../components/OrbitKey';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '../navigation/types';
+import ThemeBg from '../components/ThemeBg';
 import {colors, monoFont} from '../theme/colors';
 import {useAppState} from '../state/AppState';
 import {checkUsername, registerAccount, login, recoverAccount, NameCheck} from '../state/serverApi';
@@ -187,6 +188,8 @@ export default function OnboardingScreen({navigation, route}: Props) {
   const [newPw2, setNewPw2] = useState('');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
+  const [showMissing, setShowMissing] = useState(false);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [showPw, setShowPw] = useState(false); // Auge: Passwörter sichtbar
   // Anmeldung erst nach festgelegter PIN wirklich speichern
   const [pendingLogin, setPendingLogin] = useState<{token: string; username: string} | null>(null);
@@ -240,6 +243,22 @@ export default function OnboardingScreen({navigation, route}: Props) {
   const pwOk = password.length >= 8;
   const pwMatch = password2.length > 0 && password === password2;
   const accountOk = nameOk && pwOk && pwMatch && ageOk;
+  // „Weiter“ bleibt antippbar und sagt, was noch fehlt (User 08.12.: Nutzer wusste nicht, warum Weiter nicht ging)
+  const accountMissing = !nameValid
+    ? t('Bitte einen Usernamen wählen (3–20 Zeichen).')
+    : nameTaken
+      ? t('Dieser Username ist schon vergeben – bitte einen anderen wählen.')
+      : nameOffline
+        ? t('Der thalixcrypt-Server ist gerade nicht erreichbar.')
+        : !nameOk
+          ? t('Username wird noch geprüft …')
+          : !pwOk
+            ? t('Das Passwort braucht mindestens 8 Zeichen.')
+            : !pwMatch
+              ? t('Bitte das Passwort ein zweites Mal gleich eingeben.')
+              : !ageOk
+                ? t('Bitte noch den Haken setzen: „mindestens 16 Jahre“.')
+                : '';
 
   useEffect(() => {
     if (!nameValid || helpOnly) {
@@ -281,7 +300,7 @@ export default function OnboardingScreen({navigation, route}: Props) {
     toApp();
   };
   const toApp = () =>
-    navigation.reset({index: homeOnly ? 1 : 0, routes: homeOnly ? [{name: 'Chats'}, {name: 'Home', params: {tab: true}}] : [{name: 'Chats'}]} as never);
+    navigation.reset({index: homeOnly ? 1 : 0, routes: homeOnly ? [{name: 'Chats', params: {tab: true}}, {name: 'Home', params: {tab: true}}] : [{name: 'Chats', params: {tab: true}}]} as never);
 
   const createAccount = async (finalPin: string | null) => {
     setRegistering(true);
@@ -419,7 +438,19 @@ export default function OnboardingScreen({navigation, route}: Props) {
       return;
     }
     if (step === 'purpose') setStep('account');
-    else if (step === 'account') setStep('recovery');
+    else if (step === 'account') {
+      if (!accountOk) {
+        setShowMissing(true);
+        if (nameOk && pwOk && pwMatch) {
+          scrollRef.current?.scrollToEnd({animated: true});
+        } else {
+          scrollRef.current?.scrollTo({y: 0, animated: true});
+        }
+        return;
+      }
+      setShowMissing(false);
+      setStep('recovery');
+    }
     else if (step === 'recovery') {
       if (homeOnly) {
         createAccount(null);
@@ -432,7 +463,7 @@ export default function OnboardingScreen({navigation, route}: Props) {
 
   const nextEnabled =
     step === 'account'
-      ? accountOk
+      ? true
       : step === 'recovery'
         ? wroteDown && !busy
         : step === 'purpose'
@@ -604,6 +635,9 @@ export default function OnboardingScreen({navigation, route}: Props) {
           />
           <EyeButton shown={showPw} onPress={() => setShowPw(s => !s)} />
         </View>
+        {password.length > 0 && !pwOk && (
+          <Text style={styles.hintRed}>{t('Noch {n} Zeichen', {n: 8 - password.length})}</Text>
+        )}
 
         <Text style={styles.label}>{t('Passwort wiederholen')}</Text>
         <View style={[styles.input, password2.length > 0 && !pwMatch && {borderColor: colors.dangerBright + '88'}]}>
@@ -632,7 +666,7 @@ export default function OnboardingScreen({navigation, route}: Props) {
           </Text>
         </View>
 
-        <Pressable style={styles.checkRow} onPress={() => setAgeOk(v => !v)} hitSlop={8} accessibilityRole="checkbox" accessibilityState={{checked: ageOk}}>
+        <Pressable style={[styles.checkRow, showMissing && nameOk && pwOk && pwMatch && !ageOk && styles.checkRowMissing]} onPress={() => setAgeOk(v => !v)} hitSlop={8} accessibilityRole="checkbox" accessibilityState={{checked: ageOk}}>
           <View style={[styles.checkBox, ageOk && styles.checkBoxOn]}>
             {ageOk && <CheckIcon size={13} color={INK} strokeWidth={3.5} />}
           </View>
@@ -896,6 +930,7 @@ export default function OnboardingScreen({navigation, route}: Props) {
     };
     return (
       <View style={[styles.container, {paddingTop: insets.top + 14}]}>
+        <ThemeBg />
         <Animated.View style={[styles.flex, {opacity: formIn, transform: [{translateY: formRise}]}]} pointerEvents={introDone ? 'auto' : 'none'}>
           <ScrollView style={styles.flex} contentContainerStyle={[styles.scroll, {paddingTop: 30}]} showsVerticalScrollIndicator={false}>
             <View style={styles.logo}>
@@ -1018,6 +1053,7 @@ export default function OnboardingScreen({navigation, route}: Props) {
     const formRise = intro.interpolate({inputRange: [0, 1], outputRange: [24, 0]});
     return (
       <KeyboardAvoidingView style={[styles.container, {paddingTop: insets.top}]} behavior="padding">
+        <ThemeBg />
         <ScrollView
           style={styles.flex}
           contentContainerStyle={[styles.welcome, {paddingBottom: insets.bottom + 20}]}
@@ -1116,8 +1152,10 @@ export default function OnboardingScreen({navigation, route}: Props) {
       style={[styles.container, {paddingTop: insets.top + 14}]}
       behavior="padding" // auch Android: wegen Edge-to-Edge schiebt Android selbst nichts mehr hoch (11.10.)
       >
+      <ThemeBg />
       <View style={styles.side}>{header}</View>
       <ScrollView
+        ref={scrollRef}
         style={styles.flex}
         contentContainerStyle={styles.scroll}
         keyboardShouldPersistTaps="handled"
@@ -1146,6 +1184,7 @@ export default function OnboardingScreen({navigation, route}: Props) {
           </Text>
         ) : (
           <>
+            {step === 'account' && showMissing && !!accountMissing && <Text style={styles.missing}>{accountMissing}</Text>}
             <Pressable
               style={({pressed}) => [styles.btn, !nextEnabled && styles.btnDim, pressed && nextEnabled && styles.pressed]}
               disabled={!nextEnabled}
@@ -1242,6 +1281,8 @@ const styles = StyleSheet.create({
   wordNo: {fontFamily: monoFont, color: colors.textMuted, fontSize: 11, width: 22},
   wordText: {color: colors.textPrimary, fontSize: 15, fontWeight: '700'},
   checkRow: {flexDirection: 'row', alignItems: 'center', marginTop: 16},
+  checkRowMissing: {borderWidth: 1.5, borderColor: colors.dangerBright, backgroundColor: colors.dangerBright + '14', borderRadius: 10, padding: 8, marginHorizontal: -9},
+  missing: {color: colors.dangerBright, fontSize: 13, textAlign: 'center', marginBottom: 10, lineHeight: 18},
   checkBox: {
     width: 22,
     height: 22,

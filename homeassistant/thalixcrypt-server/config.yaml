@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # © 2026 thalixcrypt
 name: thalixcrypt Server
-version: "1.0.3"
+version: "1.0.4"
 slug: thalixcrypt_server
 description: Dein eigener thalixcrypt-Server – Nachrichten und Zuhause laufen über dein Home Assistant statt über thalixcrypt.de (unabhängiges Projekt, kein offizielles Home-Assistant-Produkt)
 url: https://thalixcrypt.de/home#selbst
@@ -23,7 +23,7 @@ map:
 options:
   port: 8790
   push_via_thalixcrypt: true
-  allow_signup: false # 1.0.3 (Fable-Prüfung 03.12.): Standard aus – das erste Konto und das Zuhause gehen trotzdem
+  allow_signup: false # 1.0.3 (Sicherheitsprüfung 03.12.): Standard aus – das erste Konto und das Zuhause gehen trotzdem
 schema:
   port: port
   push_via_thalixcrypt: bool

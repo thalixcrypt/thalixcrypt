@@ -10,7 +10,7 @@ import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '../navigation/types';
 import {optik, colors, monoFont} from '../theme/colors';
 import {switchOptik} from '../lib/optik';
-import {kbAfterSend, setKbAfterSend, setSecretBioAsked, useAreas, setAreaShown, coverAll, setCoverAll, applyFocus, focusOf, type Focus} from '../lib/uiPrefs';
+import {kbAfterSend, setKbAfterSend, setSecretBioAsked, useAreas, setAreaShown, coverAll, setCoverAll, clipOfferOn, setClipOfferOn, applyFocus, focusOf, type Focus} from '../lib/uiPrefs';
 import {bioName, bioAvailable, disableSecretBio, hasSecretBio} from '../lib/secretBio';
 import {useAppState} from '../state/AppState';
 import {logoutAccount, getMe} from '../state/serverApi';
@@ -19,16 +19,17 @@ import {askConfirm} from '../components/ConfirmSheet';
 import {MY_AVATAR} from '../lib/avatars';
 import {pickPhoto, PHOTO_TEXTS} from '../lib/photo';
 import {APP_VERSION} from '../state/appVersion';
-import {ChevronLeftIcon, LockLineIcon, ShieldIcon, NotesIcon, KeyIcon, WarningIcon, CameraIcon, PaletteIcon, GlobeIcon, KeyboardIcon, BookIcon, MailIcon, DocIcon, HouseIcon, InfoIcon, ChatBubbleIcon} from '../components/icons';
+import {ChevronLeftIcon, LockLineIcon, ShieldIcon, NotesIcon, KeyIcon, WarningIcon, CameraIcon, PaletteIcon, GlobeIcon, KeyboardIcon, BookIcon, MailIcon, DocIcon, HouseIcon, InfoIcon, ChatBubbleIcon, RobotIcon} from '../components/icons';
 import {serverLabel} from '../lib/serverChoice';
 import {openSupport} from '../lib/support';
 import SkullIcon from '../components/SkullIcon';
 import {t} from '../lib/i18n';
-import {openHelp} from '../lib/help';
+import {openAgentGuide, openHelp} from '../lib/help';
 import ThemeBg from '../components/ThemeBg';
 import {lockLabel} from './SecretLockScreen';
 import {FOCUS_OPTIONS} from './FocusScreen';
 import {onSecretUi, secretKind} from '../state/secretArea';
+import {kreisName, useNinaPrefs} from '../lib/nina';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Profile'>;
 
@@ -38,11 +39,13 @@ export default function ProfileScreen({navigation, route}: Props) {
   const {username, sessionToken, logout, messenger, langPref, setLang, openChats} = useAppState();
   const [confirm, setConfirm] = useState(false);
   const areas = useAreas();
+  const nina = useNinaPrefs();
   const [kbPref, setKbPref] = useState(kbAfterSend());
   // Face ID für den Geheimen Bereich (26.10.): hier nur anzeigen/ausschalten – eingeschaltet wird nach der PIN
   const [bioCan, setBioCan] = useState(false);
   const [bioOn, setBioOn] = useState(false);
   const [cover, setCover] = useState(coverAll);
+  const [clipOn, setClipOn] = useState(clipOfferOn);
   const [lockKind, setLockKind] = useState(secretKind);
   useEffect(() => onSecretUi(() => setLockKind(secretKind())), []);
   const [bioOffer, setBioOffer] = useState(false);
@@ -127,7 +130,7 @@ export default function ProfileScreen({navigation, route}: Props) {
         {label: t('Abbrechen'), style: 'cancel' as const},
       ],
     });
-  const OPTIKS = [{v: 'bunt' as const, label: 'Neon'}, {v: 'hell' as const, label: 'Pure'}, {v: 'dunkel' as const, label: 'Dark'}];
+  const OPTIKS = [{v: 'bunt' as const, label: 'Neon'}, {v: 'hell' as const, label: 'Pure'}, {v: 'dunkel' as const, label: 'Dark'}, {v: 'glas' as const, label: 'Glas'}];
   const LANGS = [{v: 'auto' as const, label: t('Automatisch')}, {v: 'de' as const, label: 'Deutsch'}, {v: 'en' as const, label: 'English'}, {v: 'uk' as const, label: 'Українська'}];
   const KBS = [{v: 'keep' as const, label: t('Offen lassen')}, {v: 'close' as const, label: t('Schließen')}];
   const labelOf = <T extends string>(list: Array<{v: T; label: string}>, v: T) => list.find(o => o.v === v)?.label ?? '';
@@ -205,6 +208,13 @@ export default function ProfileScreen({navigation, route}: Props) {
           label={t('Notfall-Kontakte')}
           sub={sosCount === 1 ? t('1 Kontakt – Notruf mit Standort') : sosCount ? t('{n} Kontakte – Notruf mit Standort', {n: sosCount}) : t('Noch nicht eingerichtet')}
           onPress={() => navigation.navigate('SosSetup')}
+        />
+        {/* NINA für alle (20.12.): amtliche Warnungen per Postleitzahl */}
+        <Row
+          icon={<Text style={styles.ninaIcon}>📢</Text>}
+          label={t('NINA-Warnungen')}
+          sub={nina.on && nina.places.length ? nina.places.map(p => kreisName(p.k)).join(', ') : t('Amtliche Warnungen für deinen Ort')}
+          onPress={() => navigation.navigate('Nina')}
         />
         {/* 01.11. (User: „es gibt Leute, die sich daran stören“): Knöpfe oben ausblendbar */}
         {areaRow('sos', <Text style={styles.sosIcon}>SOS</Text>, t('SOS-Knopf anzeigen'), t('Oben in der Chatliste'), true)}
@@ -306,6 +316,23 @@ export default function ProfileScreen({navigation, route}: Props) {
             })
           }
         />
+        {/* 06.12.: Leiste „Kopiertes Bild senden“ im Chat – Standard aus */}
+        <Row
+          icon={<Text style={{fontSize: 16}}>🖼</Text>}
+          label={t('Kopierte Bilder anbieten')}
+          sub={t('Zeigt im Chat „Kopiertes Bild senden“, wenn ein Bild kopiert ist (auch nach Screenshots).')}
+          right={
+            <Switch
+              value={clipOn}
+              onValueChange={v => {
+                setClipOfferOn(v);
+                setClipOn(v);
+              }}
+              trackColor={{false: colors.line, true: colors.neonGreen + '88'}}
+              thumbColor={clipOn ? colors.neonGreen : colors.iconMuted}
+            />
+          }
+        />
       </Section>
 
       <Section title={t('HILFE & KONTAKT')}>
@@ -319,6 +346,7 @@ export default function ProfileScreen({navigation, route}: Props) {
         />
         <Row icon={<BookIcon size={18} color={ic} />} label={t('Einführung ansehen')} onPress={() => navigation.navigate('Onboarding', {helpOnly: true})} />
         <Row icon={<InfoIcon size={18} color={ic} />} label={t('Hilfe')} sub={t('Häufige Probleme und Lösungen')} onPress={() => openHelp()} />
+        <Row icon={<RobotIcon size={18} color={ic} />} label={t('KI-Assistent verbinden')} sub={t('Hermes Agent oder OpenClaw – Anleitung')} onPress={() => openAgentGuide(username)} />
         <Row icon={<WarningIcon size={18} color={ic} />} label={t('Problem melden')} onPress={() => navigation.navigate('Feedback')} />
         {/* Kontakt per E-Mail (0.81): öffnet das Mail-Programm; ohne Mail-App wird die Adresse kopiert */}
         <Row
@@ -439,6 +467,7 @@ function Row({
 const CONTACT_MAIL = 'thalix@tutamail.com';
 
 const styles = StyleSheet.create({
+  ninaIcon: {fontSize: 17},
   sosIcon: {color: '#111', backgroundColor: '#FF8A1F', fontWeight: '900', fontSize: 10.5, borderRadius: 8, overflow: 'hidden', width: 30, paddingVertical: 8, textAlign: 'center'},
   flexFill: {flex: 1},
   slogan: {color: colors.textPrimary, fontSize: 15, fontWeight: '800', textAlign: 'center', marginBottom: 8},

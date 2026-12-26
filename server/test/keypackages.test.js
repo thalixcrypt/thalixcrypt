@@ -59,7 +59,7 @@ async function step(name, fn) {
     await api('POST', '/api/requests', {to: 'anna_k'}, ben);
 
     await step('Nutzer-Zähler liefert nur die Anzahl', async () => {
-      assert.deepEqual((await api('GET', '/api/stats/users')).body, {users: 3});
+      assert.deepEqual((await api('GET', '/api/stats/users')).body, {users: 3, humans: 3});
     });
     await step('Ohne 12 Wörter kein Konto, E-Mail wird nicht gespeichert', async () => {
       const r = await api('POST', '/api/register', {username: 'Dora_K', password: 'probe-pw-1234', email: 'd@beispiel.de'});

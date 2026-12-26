@@ -19,17 +19,19 @@ import {fakeTransport, resetFake} from './fakeTransport';
 import {open, seal, TTL_DEFAULT, validTtl, ttlLabel} from './envelope';
 import type {AvatarMsg, AttRef, GroupPicMsg} from './envelope';
 import {avatarFile, MY_AVATAR, forgetAvatar, ownPicFile, groupPicFile} from '../lib/avatars';
-import type {CallSignal} from '../calls/callManager';
+import {callNeedsNet, type CallSignal} from '../calls/callManager';
 import {clock, listTime} from '../lib/time';
 import {clockOf, big as bigFile, AUTO_DOWNLOAD_BYTES} from '../lib/media';
 import {setBackgroundFetch} from '../lib/push';
 import {APP_BUILD} from '../state/appVersion';
-import {setHomeState, setHomeScan, setHomeNet, setHomeRules, setHomeRc, homeAlarmIn, setHomeKeyChanged, clearHomeKeyChanged, justPaired, usePaired, setHomeFam, homeGone, setHomeNotes, setHomeSay, setHomeErr, sayHeardBy, sayOutgoing} from '../home/homeStore';
+import {setHomeState, setHomeScan, setHomeNet, setHomeRules, setHomeRc, homeAlarmIn, setHomeKeyChanged, clearHomeKeyChanged, justPaired, usePaired, setHomeFam, homeGone, setHomeNotes, setHomeSay, setHomeErr, setHomeMon, sayHeardBy, sayOutgoing} from '../home/homeStore';
+import {type MonSet} from '../home/haMon';
 import {SAY_MAX_MS, type RadioSet, type SayReq} from '../home/haSay';
 import type {RcDev} from '../home/haRemote';
 import type {FamSet} from '../home/haFamily';
 import type {HaCmd} from '../home/haModel';
-import type {HaRule} from '../home/haRules';
+import type {AlarmCfg, ArmMode, HaRule} from '../home/haRules';
+import {saveDraft} from '../lib/drafts';
 
 // =====================================================================================
 //  Der "Nachrichten-Motor" der App (ab Version 0.8)
@@ -170,6 +172,13 @@ function newChat(name: string, area: Area, pending: boolean): Chat {
     unread: 0,
     messages: [],
   };
+}
+
+// Chat gelöscht, Kontakt bleibt (06.12.): ganz neuer leerer Chat, unsichtbar in der Chatliste bis zur nächsten Nachricht.
+// Nur der Prüf-Stand bleibt (gehört zum Kontakt, nicht zum Chat).
+function emptiedChat(c: Chat): Chat {
+  const fresh = newChat(c.partner as string, c.area === 'secret' ? 'secret' : 'open', false);
+  return {...fresh, hidden: true, lastMessage: '', lastTs: 0, verified: c.verified, warning: c.warning};
 }
 
 function newGroupChat(gid: string, name: string, area: Area, info?: GroupInfo): Chat {
@@ -646,7 +655,8 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
 
   const updateChats = useCallback(
     (fn: (list: Chat[]) => Chat[]) => {
-      chatsRef.current = fn(chatsRef.current);
+      // gelöschter Chat (hidden) bekommt eine neue Nachricht → wieder ein ganz normaler Chat (06.12.)
+      chatsRef.current = fn(chatsRef.current).map(c => (c.hidden && c.messages.length ? {...c, hidden: false} : c));
       setChatsState(chatsRef.current);
       scheduleSave();
     },
@@ -760,7 +770,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
           }
         }
         if (v && (v.t.startsWith('ha-') || (v.t === 'msg' && v.hal))) {
-          // Fable-Prüfung 18.11.: hat sich der Schlüssel des Absenders geändert (orangenes Dreieck), nimmt die App von ihm
+          // Sicherheitsprüfung 18.11.: hat sich der Schlüssel des Absenders geändert (orangenes Dreieck), nimmt die App von ihm
           // keinen Zuhause-Stand und keinen Alarm an, bis man das im Chat bestätigt – sonst könnte sich jemand mit
           // Server-Zugang als das Zuhause ausgeben
           const from = env.from;
@@ -806,6 +816,9 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
             }
             if (v && v.t === 'ha-err') {
               setHomeErr(from, v.e, v.n, v.m); // Fehlerhinweis (24.11.)
+            }
+            if (v && v.t === 'ha-mon') {
+              setHomeMon(from, v.v); // Überwachung intern (14.12.)
             }
             if (v && v.t === 'msg' && v.hal) {
               // Notfall vom Zuhause-Bot (03.11.): Vollbild öffnen bzw. schließen; schon bestätigt, aber Wiederholung kommt → nochmal bestätigen (Nachhol-Weg)
@@ -865,7 +878,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
             }
             const gIdx = next.findIndex(x => x.id === groupChatId(gid));
             const info = groupsRef.current[gid];
-            // 0.140 (Fable-Prüfung 03.12.): Lesebestätigung/Bearbeiten/Reaktion nur von Mitgliedern (sonst bräuchte es nur einen
+            // 0.140 (Sicherheitsprüfung 03.12.): Lesebestätigung/Bearbeiten/Reaktion nur von Mitgliedern (sonst bräuchte es nur einen
             // manipulierten Server, um im Namen Fremder Haken oder Reaktionen zu setzen)
             const mem = info?.members ?? (gIdx >= 0 ? next[gIdx].members : undefined);
             if ((c.t === 'read' || c.t === 'edit' || c.t === 'react') && mem?.length && !mem.some(n => keyOf(n) === keyOf(env.from))) {
@@ -925,7 +938,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
               }
               continue;
             }
-            if (c.t === 'del' || c.t === 'clear' || c.t === 'move' || c.t === 'verify' || c.t === 'note' || c.t === 'note-del' || c.t === 'call' || c.t === 'avatar' || c.t === 'avatar-req' || c.t === 'ha-req' || c.t === 'ha-state' || c.t === 'ha-cmd' || c.t === 'ha-scan' || c.t === 'ha-add' || c.t === 'ha-scan-res' || c.t === 'ha-net-req' || c.t === 'ha-net' || c.t === 'ha-rules-req' || c.t === 'ha-rules' || c.t === 'ha-rules-set' || c.t === 'ha-arm' || c.t === 'ha-ack' || c.t === 'ha-rc-req' || c.t === 'ha-rc' || c.t === 'ha-rc-key' || c.t === 'ha-rc-learn' || c.t === 'ha-rc-del' || c.t === 'ha-fam-req' || c.t === 'ha-fam' || c.t === 'ha-fam-set' || c.t === 'ha-gone' || c.t === 'ha-notes-req' || c.t === 'ha-notes' || c.t === 'ha-say' || c.t === 'ha-say-req' || c.t === 'ha-say-stop' || c.t === 'ha-say-st' || c.t === 'ha-radio' || c.t === 'ha-kind' || c.t === 'ha-err') {
+            if (c.t === 'del' || c.t === 'clear' || c.t === 'move' || c.t === 'verify' || c.t === 'note' || c.t === 'note-del' || c.t === 'call' || c.t === 'avatar' || c.t === 'avatar-req' || c.t === 'ha-req' || c.t === 'ha-state' || c.t === 'ha-cmd' || c.t === 'ha-scan' || c.t === 'ha-add' || c.t === 'ha-scan-res' || c.t === 'ha-net-req' || c.t === 'ha-net' || c.t === 'ha-rules-req' || c.t === 'ha-rules' || c.t === 'ha-rules-set' || c.t === 'ha-arm' || c.t === 'ha-ack' || c.t === 'ha-rc-req' || c.t === 'ha-rc' || c.t === 'ha-rc-key' || c.t === 'ha-rc-learn' || c.t === 'ha-rc-del' || c.t === 'ha-fam-req' || c.t === 'ha-fam' || c.t === 'ha-fam-set' || c.t === 'ha-gone' || c.t === 'ha-notes-req' || c.t === 'ha-notes' || c.t === 'ha-say' || c.t === 'ha-say-req' || c.t === 'ha-say-stop' || c.t === 'ha-say-st' || c.t === 'ha-radio' || c.t === 'ha-kind' || c.t === 'ha-err' || c.t === 'ha-mon-req' || c.t === 'ha-mon' || c.t === 'ha-mon-set') {
               continue;
             }
             const gArea: Area = c.sec ? 'secret' : 'open';
@@ -1001,7 +1014,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
           if (metaRef.current.pendingDeletes.some(n => keyOf(n) === keyOf(env.from))) {
             continue; // Chat wird gerade für beide gelöscht
           }
-          if (c.t === 'gmeta' || c.t === 'gpic' || c.t === 'gpic-req' || c.t === 'verify' || c.t === 'note' || c.t === 'note-del' || c.t === 'call' || c.t === 'avatar' || c.t === 'avatar-req' || c.t === 'gmeta-req' || c.t === 'ha-req' || c.t === 'ha-state' || c.t === 'ha-cmd' || c.t === 'ha-scan' || c.t === 'ha-add' || c.t === 'ha-scan-res' || c.t === 'ha-net-req' || c.t === 'ha-net' || c.t === 'ha-rules-req' || c.t === 'ha-rules' || c.t === 'ha-rules-set' || c.t === 'ha-arm' || c.t === 'ha-ack' || c.t === 'ha-rc-req' || c.t === 'ha-rc' || c.t === 'ha-rc-key' || c.t === 'ha-rc-learn' || c.t === 'ha-rc-del' || c.t === 'ha-fam-req' || c.t === 'ha-fam' || c.t === 'ha-fam-set' || c.t === 'ha-gone' || c.t === 'ha-notes-req' || c.t === 'ha-notes' || c.t === 'ha-say' || c.t === 'ha-say-req' || c.t === 'ha-say-stop' || c.t === 'ha-say-st' || c.t === 'ha-radio' || c.t === 'ha-kind' || c.t === 'ha-err') {
+          if (c.t === 'gmeta' || c.t === 'gpic' || c.t === 'gpic-req' || c.t === 'verify' || c.t === 'note' || c.t === 'note-del' || c.t === 'call' || c.t === 'avatar' || c.t === 'avatar-req' || c.t === 'gmeta-req' || c.t === 'ha-req' || c.t === 'ha-state' || c.t === 'ha-cmd' || c.t === 'ha-scan' || c.t === 'ha-add' || c.t === 'ha-scan-res' || c.t === 'ha-net-req' || c.t === 'ha-net' || c.t === 'ha-rules-req' || c.t === 'ha-rules' || c.t === 'ha-rules-set' || c.t === 'ha-arm' || c.t === 'ha-ack' || c.t === 'ha-rc-req' || c.t === 'ha-rc' || c.t === 'ha-rc-key' || c.t === 'ha-rc-learn' || c.t === 'ha-rc-del' || c.t === 'ha-fam-req' || c.t === 'ha-fam' || c.t === 'ha-fam-set' || c.t === 'ha-gone' || c.t === 'ha-notes-req' || c.t === 'ha-notes' || c.t === 'ha-say' || c.t === 'ha-say-req' || c.t === 'ha-say-stop' || c.t === 'ha-say-st' || c.t === 'ha-radio' || c.t === 'ha-kind' || c.t === 'ha-err' || c.t === 'ha-mon-req' || c.t === 'ha-mon' || c.t === 'ha-mon-set') {
             continue; // verify: siehe onVerifyMsg (braucht die Schlüssel, läuft nebenher); call: siehe callHandlerRef
           }
           if (c.t === 'edit' || c.t === 'react') {
@@ -1067,7 +1080,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
           const area: Area = c.sec ? 'secret' : 'open';
           const id = chatIdOf(env.from, area);
           if (c.t === 'del') {
-            // der andere hat diesen Chat gelöscht → für beide weg. Mit Zeitpunkt (Fable-Prüfung 18.11.): nur was bis dahin
+            // der andere hat diesen Chat gelöscht → für beide weg. Mit Zeitpunkt (Sicherheitsprüfung 18.11.): nur was bis dahin
             // da war – ein wiedereingespielter alter Löschbefehl trifft so keinen neuen Chat (ältere Apps schicken keinen)
             const at = c.at;
             next = at
@@ -1076,9 +1089,9 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
                     return [x];
                   }
                   const kept = x.messages.filter(m => (m.ts ?? 0) > at);
-                  return kept.length ? [refreshSummary({...x, messages: kept})] : [];
+                  return [kept.length ? refreshSummary({...x, messages: kept}) : emptiedChat(x)];
                 })
-              : next.filter(x => x.id !== id);
+              : next.map(x => (x.id === id ? emptiedChat(x) : x));
             continue;
           }
           if (c.t === 'ttl') {
@@ -1963,7 +1976,8 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
 
       let rev: number | null = null;
       while (!stop) {
-        if (RNAppState.currentState !== 'active') {
+        // im Hintergrund ruhen – außer ein Anruf klingelt/läuft (iPhone gesperrt, Annehmen im Auto)
+        if (RNAppState.currentState !== 'active' && !(await callNeedsNet())) {
           // im Hintergrund ruhen – beim Öffnen sofort weiter (wakeLoop), nicht erst nach Ablauf der Pause (0.52)
           await new Promise<void>(res => {
             const timer = setTimeout(res, 1500);
@@ -2140,7 +2154,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
 
   // Foto schicken (0.30): erst verschlüsselt auf dem Handy ablegen, dann hochladen (flushOutbox)
   const sendPhoto = useCallback(
-    async (chatId: string, jpegB64: string, w: number, h: number, caption?: string) => {
+    async (chatId: string, jpegB64: string, w: number, h: number, caption?: string, reply?: Quote) => {
       const chat = chatsRef.current.find(c => c.id === chatId);
       if (!chat) {
         return;
@@ -2159,6 +2173,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
         status: 'sending',
         photo: {k: key, w, h, ...(c ? {c} : {})},
         ...(ttl && ttl < KEEP_MS ? {ttl} : {}),
+        ...(reply ? {reply} : {}), // Foto als Antwort (15.12.)
       };
       updateChats(list => list.map(c => (c.id === chatId ? refreshSummary({...c, messages: [...c.messages, msg]}) : c)));
       await media.write(msg.id, sealed);
@@ -2172,7 +2187,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
   const sendMedia = useCallback(
     async (
       chatId: string,
-      a: {m: 'voice' | 'file' | 'video'; data?: string; bigId?: string; key?: string; w?: number; h?: number; caption?: string} & Omit<MediaExtra, 'm'>,
+      a: {m: 'voice' | 'file' | 'video'; data?: string; bigId?: string; key?: string; w?: number; h?: number; caption?: string; reply?: Quote} & Omit<MediaExtra, 'm'>,
     ) => {
       const chat = chatsRef.current.find(c => c.id === chatId);
       if (!chat) {
@@ -2197,6 +2212,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
         status: 'sending',
         photo,
         ...(ttl && ttl < KEEP_MS ? {ttl} : {}),
+        ...(a.reply ? {reply: a.reply} : {}), // Antwort per Sprachnachricht/Datei/Video (15.12., Nutzer)
       };
       updateChats(list => list.map(x => (x.id === chatId ? refreshSummary({...x, messages: [...x.messages, msg]}) : x)));
       if (!isBig) {
@@ -2337,6 +2353,10 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
       updateMeta(m => ({...m, areas: {...m.areas, [keyOf(req.from)]: area}}));
       const r = await t.acceptRequest(req.id);
       if (!r.ok) {
+        if (r.error === 'request_not_found') {
+          setIncoming(list => list.filter(x => x.id !== req.id)); // Anfrage gibt es nicht mehr (06.12.) → nicht stehen lassen
+          refreshOverview();
+        }
         return false;
       }
       setIncoming(list => list.filter(x => x.id !== req.id));
@@ -2356,12 +2376,15 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
         return false;
       }
       const r = await t.declineRequest(id, block);
-      if (r.ok) {
+      // 06.12. (User: Support-Anfrage ließ sich nicht ablehnen): gibt es die Anfrage beim Server nicht mehr (zurückgezogen,
+      // ohne dass die App davon erfahren hat), war sie bisher nicht wegzubekommen → dann einfach aus der Liste nehmen.
+      const gone = !r.ok && r.error === 'request_not_found';
+      if (r.ok || gone) {
         setIncoming(list => list.filter(x => x.id !== id));
         setOutgoing(list => list.filter(x => x.id !== id));
         refreshOverview();
       }
-      return r.ok;
+      return r.ok || gone;
     },
     [refreshOverview],
   );
@@ -2383,7 +2406,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
   );
 
   // Zuhause (01.11.): Stand anfordern bzw. Gerät schalten – direkt, ohne Weckruf, nicht gespeichert
-  const sendHome = useCallback(async (bot: string, c: {t: 'ha-req'; p?: string[]} | {t: 'ha-cmd'; c: HaCmd} | {t: 'ha-scan'} | {t: 'ha-add'; key: string} | {t: 'ha-net-req'} | {t: 'ha-rules-req'} | {t: 'ha-rules-set'; rules: HaRule[]} | {t: 'ha-arm'; on: boolean} | {t: 'ha-ack'; id: string; how: 'me' | 'false'} | {t: 'ha-rc-req'} | {t: 'ha-rc-key'; d: RcDev; k: string} | {t: 'ha-rc-learn'; d: RcDev; k: string; n?: string} | {t: 'ha-rc-del'; d: RcDev; k: string} | {t: 'ha-fam-req'} | {t: 'ha-fam-set'; s: FamSet} | {t: 'ha-notes-req'} | {t: 'ha-say'; r: SayReq} | {t: 'ha-say-req'} | {t: 'ha-say-stop'; id: string; by?: string} | {t: 'ha-radio'; r: RadioSet} | {t: 'ha-kind'; id: string; k: 'door' | 'window'}) => {
+  const sendHome = useCallback(async (bot: string, c: {t: 'ha-req'; p?: string[]} | {t: 'ha-cmd'; c: HaCmd} | {t: 'ha-scan'} | {t: 'ha-add'; key: string} | {t: 'ha-net-req'} | {t: 'ha-rules-req'} | {t: 'ha-rules-set'; rules: HaRule[]; ac?: AlarmCfg} | {t: 'ha-arm'; on: boolean; m?: ArmMode} | {t: 'ha-ack'; id: string; how: 'me' | 'false'} | {t: 'ha-rc-req'} | {t: 'ha-rc-key'; d: RcDev; k: string} | {t: 'ha-rc-learn'; d: RcDev; k: string; n?: string} | {t: 'ha-rc-del'; d: RcDev; k: string} | {t: 'ha-fam-req'} | {t: 'ha-fam-set'; s: FamSet} | {t: 'ha-notes-req'} | {t: 'ha-say'; r: SayReq} | {t: 'ha-say-req'} | {t: 'ha-say-stop'; id: string; by?: string} | {t: 'ha-radio'; r: RadioSet} | {t: 'ha-kind'; id: string; k: 'door' | 'window'} | {t: 'ha-mon-req'} | {t: 'ha-mon-set'; s: MonSet}) => {
     const t = transportRef.current;
     return t ? (await t.send(bot, rid(), seal(c), false)).ok : false;
   }, []);
@@ -2973,8 +2996,8 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
     [updateChats, updateMeta, flushDeletes],
   );
 
-  // Chat löschen = IMMER für beide (Entscheidung 02.10.)
-  const deleteChat = useCallback(
+  // Kontakt löschen = IMMER für beide (Entscheidung 02.10.; seit 06.12. nur noch über „Kontakt löschen“)
+  const deleteContact = useCallback(
     (chatId: string) => {
       const chat = chatsRef.current.find(c => c.id === chatId);
       if (chat?.groupId) {
@@ -3007,6 +3030,23 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
       (transportRef.current as Partial<E2ETransport> | null)?.forgetPeer?.(chat.partner); // Schlüssel des Chats wegwerfen
     },
     [outgoing, updateChats, updateMeta, flushDeletes, declineRequest],
+  );
+
+  // Chat löschen (06.12., User): alle Nachrichten für beide weg, der Kontakt BLEIBT. Der Chat verschwindet aus der
+  // Chatliste; mit der nächsten Nachricht beginnt ein ganz neuer, leerer Chat. Gruppen + eigene Anfragen wie bisher.
+  const deleteChat = useCallback(
+    (chatId: string) => {
+      const chat = chatsRef.current.find(c => c.id === chatId);
+      if (!chat || chat.groupId || !chat.partner || chat.pending) {
+        deleteContact(chatId);
+        return;
+      }
+      updateChats(list => list.map(c => (c.id === chatId ? emptiedChat(c) : c)));
+      saveDraft(chatId, '');
+      updateMeta(m => ({...m, pendingChatDels: [...m.pendingChatDels, {name: chat.partner as string, sec: areaOf(chat) === 'secret', at: Date.now()}]}));
+      flushDeletes();
+    },
+    [updateChats, updateMeta, flushDeletes, deleteContact],
   );
 
   // Bestehenden Kontakt blockieren (0.57): alle Einzelchats mit ihm verschwinden für beide (beide Bereiche),
@@ -3488,6 +3528,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
     sendHome,
     acceptInvite,
     deleteChat,
+    deleteContact,
     wipeReal: wipe,
     clearAllMessages,
     moveChatToSecret,
@@ -3497,7 +3538,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [noteQrShown, clearAllMessages, moveChatToSecret, setSosContacts, sendSos, endSos, mode, e2eStatus, e2eFingerprint, checkLink, applyCheck, verifyQr, setNoteHandler, sendNoteCtl, contacts, setVerified, ackChanged, groupE2E, online, chats, incoming, outgoing, sendText, startChat, openWith, editMessage, reactMessage, forwardMessage, setTimer, sendPhoto, sendMedia, sendHomeSay, setPerson, setChatLook, setMyAvatar, setContactPic, setGroupPic, metaRev, forwardPhoto, requestDownload, blockContact, setMute, netIssue, chatsLoaded, refreshNow, retryMessage, sendCallSignal, addInfo, setCallHandler, createGroup, addGroupMember, removeGroupMember,
     makeGroupAdmin, leaveGroup, deleteMessages, acceptRequest, declineRequest, createInvite,
-    inviteInfo, sendHome, acceptInvite, deleteChat, wipe, clearLocal, setActiveChat]);
+    inviteInfo, sendHome, acceptInvite, deleteChat, deleteContact, wipe, clearLocal, setActiveChat]);
 }
 
 export type Messenger = ReturnType<typeof useMessenger>;

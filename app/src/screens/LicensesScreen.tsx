@@ -5,6 +5,7 @@ import {View, Text, Pressable, StyleSheet, FlatList} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '../navigation/types';
+import ThemeBg from '../components/ThemeBg';
 import {colors, monoFont} from '../theme/colors';
 import {ChevronLeftIcon} from '../components/icons';
 import {t} from '../lib/i18n';
@@ -49,6 +50,7 @@ export default function LicensesScreen({navigation}: Props) {
 
   return (
     <View style={styles.container}>
+      <ThemeBg />
       <FlatList
         data={data.items}
         keyExtractor={i => i.name}

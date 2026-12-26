@@ -20,7 +20,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
-    // 0.140 (Fable-Prüfung 03.12.): MMKV-Ablagen (Documents/mmkv) nicht in iCloud-/Mac-Sicherungen – ihre Schlüssel liegen
+    // 0.140 (Sicherheitsprüfung 03.12.): MMKV-Ablagen (Documents/mmkv) nicht in iCloud-/Mac-Sicherungen – ihre Schlüssel liegen
     // nur auf diesem Gerät, in der Sicherung wären es unlesbare Reste plus Klartext-Einstellungen (Server, Zuhause-Name …)
     if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
       var mmkv = docs.appendingPathComponent("mmkv", isDirectory: true)

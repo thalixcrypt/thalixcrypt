@@ -42,6 +42,7 @@ import LegalScreen from '../screens/LegalScreen';
 import FeedbackScreen from '../screens/FeedbackScreen';
 import LicensesScreen from '../screens/LicensesScreen';
 import SosSetupScreen from '../screens/SosSetupScreen';
+import NinaScreen from '../screens/NinaScreen';
 import ChangePasswordScreen from '../screens/ChangePasswordScreen';
 import SecretLockScreen from '../screens/SecretLockScreen';
 import FocusScreen from '../screens/FocusScreen';
@@ -135,6 +136,30 @@ function AppNavigator() {
         if (kind === 'call' || kind === 'update') {
           return; // Anruf (0.33): der Anruf-Bildschirm erscheint von selbst; neue Version (0.50): der Hinweis oben erscheint von selbst
         }
+        if (kind === 'nina') {
+          // NINA-Warnung (20.12.): die blaue Karte steht oben in den Chats
+          const go = (n: number) => {
+            if (navRef.isReady()) {
+              navRef.navigate('Chats', {tab: true});
+            } else if (n < 20) {
+              setTimeout(() => go(n + 1), 300);
+            }
+          };
+          go(0);
+          return;
+        }
+        if (kind === 'wx' || kind === 'kat') {
+          // Wetter-/Katastrophenwarnung (06.12.): direkt auf die Zuhause-Seite, dort steht die Karte
+          const go = (n: number) => {
+            if (navRef.isReady()) {
+              navRef.navigate('Home', {tab: true, start: Date.now()});
+            } else if (n < 20) {
+              setTimeout(() => go(n + 1), 300);
+            }
+          };
+          go(0);
+          return;
+        }
         pushOpen.current = {kind, at: Date.now()};
         jumpFromPush();
         // falls die Nachrichten noch unterwegs sind: ein paar Sekunden lang nachsehen
@@ -160,7 +185,7 @@ function AppNavigator() {
       return;
     }
     pendingCheck.current = null;
-    // 0.140 (Fable-Prüfung 03.12.): ein Prüf-Link beweist nur etwas, wenn er über einen ANDEREN Weg kam (WhatsApp, persönlich).
+    // 0.140 (Sicherheitsprüfung 03.12.): ein Prüf-Link beweist nur etwas, wenn er über einen ANDEREN Weg kam (WhatsApp, persönlich).
     // Steht er hier im Chat, kann ihn auch jemand geschickt haben, der sich dazwischengeschaltet hat → erst nachfragen.
     Alert.alert(
       t('Prüf-Link öffnen?'),
@@ -395,13 +420,15 @@ function AppNavigator() {
           initialRouteName={sessionToken ? 'Chats' : 'Onboarding'}
           screenOptions={{headerShown: false}}>
           <Stack.Screen name="Onboarding" component={OnboardingScreen} />
-          <Stack.Screen name="Chats" component={ChatsScreen} />
+          {/* nach der Einrichtung ohne Einblenden (17.12.: Android ließ die Chatliste sonst halb durchsichtig hängen) */}
+          <Stack.Screen name="Chats" component={ChatsScreen} options={tabSwitch} />
           <Stack.Screen
             name="Pin"
             component={PinScreen}
             options={{presentation: 'modal'}}
           />
-          <Stack.Screen name="SecretArea" component={SecretAreaScreen} />
+          {/* nach der PIN ohne Einblenden (17.12.: Android ließ die geheime Liste nach dem Wechsel vom PIN-Fenster halb durchsichtig hängen) */}
+          <Stack.Screen name="SecretArea" component={SecretAreaScreen} options={tabSwitch} />
           {/* iOS 26+: Wischen nach rechts IRGENDWO hieße „zurück“ und schluckte „nach rechts wischen = zitieren“ (22.10.).
               Im Chat geht Zurück-Wischen darum nur vom linken Rand aus, wie früher. */}
           <Stack.Screen name="Conversation" component={ConversationScreen} options={{fullScreenGestureEnabled: false}} />
@@ -430,6 +457,7 @@ function AppNavigator() {
           <Stack.Screen name="Feedback" component={FeedbackScreen} />
           <Stack.Screen name="Licenses" component={LicensesScreen} />
           <Stack.Screen name="SosSetup" component={SosSetupScreen} />
+          <Stack.Screen name="Nina" component={NinaScreen} />
           <Stack.Screen name="ChangePassword" component={ChangePasswordScreen} />
           <Stack.Screen name="SecretLock" component={SecretLockScreen} />
           <Stack.Screen name="Focus" component={FocusScreen} options={{gestureEnabled: false}} />

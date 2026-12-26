@@ -8,16 +8,20 @@ import {createMMKV} from 'react-native-mmkv';
 // „hell“ / „dunkel“ = Glas-Optik ohne Farben (nur Schwarz/Weiß/Grau, Totenkopf + Rot/Orange-Warnungen bleiben).
 // Die Wahl liegt in einer kleinen eigenen Ablage (nicht geheim, kein Schlüssel nötig) und wird beim Start gelesen –
 // Umschalten = App lädt neu (src/lib/optik.ts), damit wirklich jede Seite die neue Optik hat.
-export type Optik = 'bunt' | 'hell' | 'dunkel';
+// 14.12. (User, Vorschläge „Modern Dark Glassmorphism“): „glas“ = 4. Optik zum Ausprobieren – dunkles Indigo-Rauchglas,
+// farbige Lichtscheine im Hintergrund, Kacheln statt Kugeln (später wird eine Optik abgeschaltet)
+export type Optik = 'bunt' | 'hell' | 'dunkel' | 'glas';
 const uiStore = createMMKV({id: 'cipher.ui'});
 // 23.11. (User): neue Nutzer starten mit „dunkel“ (seriöser), Wechsel bleibt möglich. Wer schon ohne eigene Wahl
 // mit „bunt“ unterwegs ist (Schlüssel-Ablage hat Einträge), behält „bunt“ – die Wahl wird einmal festgeschrieben.
+// 17.12. (User): „Glas“ ist ab jetzt der Standard für neue Nutzer; wer schon eine Optik hat, behält sie.
 let stored = uiStore.getString('optik');
 if (!stored) {
-  stored = createMMKV({id: 'cipher.keys'}).getAllKeys().length > 0 ? 'bunt' : 'dunkel';
+  stored = createMMKV({id: 'cipher.keys'}).getAllKeys().length > 0 ? 'bunt' : 'glas';
   uiStore.set('optik', stored);
 }
-export const optik: Optik = stored === 'hell' || stored === 'dunkel' ? stored : 'bunt';
+export const optik: Optik = stored === 'hell' || stored === 'dunkel' || stored === 'glas' ? stored : 'bunt';
+export const isGlas = optik === 'glas'; // Kacheln statt Kugeln, Lichtscheine
 // 0.99 (User 30.10.): „hell“ (Pure) = nur der Hintergrund weiß, Farben wie Neon → nur noch „dunkel“ ist farblos
 export const isMono = optik === 'dunkel'; // keine Kontaktfarben, Profilbilder grau
 export const isGlass = optik !== 'bunt'; // Glas-Optik: halbdurchsichtige Karten, keine dunklen Chat-Hintergründe
@@ -156,7 +160,47 @@ const dunkel: Palette = {
   avFg2: '#F5F5F7',
 };
 
-export const colors: Palette = optik === 'hell' ? hell : optik === 'dunkel' ? dunkel : bunt;
+// Glas (14.12.): helle Schrift auf getöntem Indigo-Rauchglas, feine bläulich leuchtende Kanten; Akzent Weiß wie Dark,
+// Kontaktfarben + Profilbilder bleiben farbig
+const glas: Palette = {
+  ...dunkel,
+  background: '#07080F',
+  surface: 'rgba(38,42,64,0.50)',
+  surfaceAlt: 'rgba(48,52,78,0.48)',
+  navBar: 'rgba(26,28,44,0.86)',
+  border: 'rgba(170,185,255,0.16)',
+  textPrimary: '#F4F6FC',
+  textSecondary: '#AEB5CC',
+  textMuted: '#7D849C',
+  textOnSurface: '#D3D8E8',
+  iconMuted: '#A3AAC2',
+  neonGreen: '#EEF1FF',
+  secretBanner: '#EEF1FF',
+  accentText: '#EEF1FF',
+  bannerBg: '#0E1124', // Warnstreifen gedämpft: dunkles Glas mit blassen Indigo-Streifen
+  bannerStripe: '#343B6E',
+  listAccent: '#5CCBF2',
+  onNeon: '#0A0B14',
+  secretAccent: '#A98BFF',
+  secretAccentDark: '#2E2752',
+  card: 'rgba(40,44,68,0.52)',
+  cardAlt: 'rgba(255,255,255,0.08)',
+  line: 'rgba(180,195,255,0.15)',
+  bubbleTheirs: 'rgba(52,56,84,0.85)',
+  bgTop: '#141832',
+  bgBottom: '#05060B',
+  tickRead: '#7FE3A0',
+  tickAll: '#5CCBF2',
+  sheet: '#141729',
+  patBase: '#3A3F5C',
+  flash: 'rgba(170,185,255,0.14)',
+  avBg: 'rgba(255,255,255,0.08)',
+  avFg: '#DCE2F5',
+  avBg2: 'rgba(255,255,255,0.08)',
+  avFg2: '#DCE2F5',
+};
+
+export const colors: Palette = optik === 'hell' ? hell : optik === 'dunkel' ? dunkel : optik === 'glas' ? glas : bunt;
 
 // Schrift fuer Uhrzeiten und Status-Anzeigen (Schreibmaschinen-Look wie im Mockup)
 export const monoFont = Platform.select({ios: 'Menlo', default: 'monospace'});

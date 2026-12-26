@@ -40,7 +40,7 @@ export type PeerState = {
   changed?: boolean; // Schlüssel hat sich geändert → Warnung, bis neu geprüft oder bestätigt
   e2e?: boolean; // war schon verschlüsselt → nie wieder Klartext
   past?: string[]; // Kennungen früherer Gruppen – nie wieder beitreten (alte Willkommen einspielen, 18.11.)
-  held?: boolean; // war grün geprüft, dann neuer Schlüssel → nichts senden, bis bestätigt (Fable-Prüfung 18.11.)
+  held?: boolean; // war grün geprüft, dann neuer Schlüssel → nichts senden, bis bestätigt (Sicherheitsprüfung 18.11.)
 };
 export type Trust = {e2e: boolean; verified: boolean; changed: boolean; held?: boolean};
 
@@ -121,7 +121,7 @@ export function makeSessions(deps: SessionDeps) {
 
   const load = async (peer: string): Promise<PeerState> => (await deps.loadPeer(key(peer))) ?? {groups: {}, seen: []};
   const save = (peer: string, st: PeerState) => deps.savePeer(key(peer), st);
-  // Gruppen vergessen, Vertrauen (pin/verified/changed/e2e) behalten. Die Liste gesehener Umschläge bleibt (Fable-Prüfung
+  // Gruppen vergessen, Vertrauen (pin/verified/changed/e2e) behalten. Die Liste gesehener Umschläge bleibt (Sicherheitsprüfung
   // 18.11.: sonst ließen sich nach einem „Schlüssel neu“ alte Umschläge noch einmal einspielen)
   const reset = (st: PeerState): PeerState => ({...st, groups: {}});
 
@@ -136,7 +136,7 @@ export function makeSessions(deps: SessionDeps) {
     if (st.pin === hex) {
       return false;
     }
-    // 0.140 (Fable-Prüfung 03.12.): bei JEDEM Schlüsselwechsel erst anhalten (vorher nur bei geprüften Kontakten). Sonst konnte ein
+    // 0.140 (Sicherheitsprüfung 03.12.): bei JEDEM Schlüsselwechsel erst anhalten (vorher nur bei geprüften Kontakten). Sonst konnte ein
     // manipulierter Server mit einer gefälschten „Schlüssel neu“-Bitte seinen eigenen Schlüssel unterschieben – und die App schickte
     // sofort alles (samt Nachsenden der letzten 3 Tage) an ihn. Weiter erst nach „Hinweis ausblenden“ bzw. Prüfen (ackChanged/setVerified).
     if (deps.holdOnChange !== false || (st.verified && st.verified === st.pin)) {
@@ -271,7 +271,7 @@ export function makeSessions(deps: SessionDeps) {
       checkMembers(state, peer);
       const gidHex = toHex(state.groupContext.groupId);
       if (st.past?.includes(gidHex) || st.groups[gidHex]) {
-        // schon einmal beigetreten (auch: Verbindung läuft noch) → wiedereingespielt. 0.140 (Fable-Prüfung 03.12.): vorher galt das nur
+        // schon einmal beigetreten (auch: Verbindung läuft noch) → wiedereingespielt. 0.140 (Sicherheitsprüfung 03.12.): vorher galt das nur
         // für verworfene Gruppen – ein erneut zugestelltes Willkommen setzte eine laufende Verbindung zurück, alte Umschläge wirkten neu.
         throw new OldWelcomeError();
       }

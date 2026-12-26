@@ -8,7 +8,7 @@ import {updateBadge} from '../lib/badge';
 import {avatarFile, ownPicFile, groupPicFile} from '../lib/avatars';
 import {muteKeyOf, mutedUntil} from '../lib/mute';
 import {disableSecretBio} from '../lib/secretBio';
-import {colors, isMono} from '../theme/colors';
+import {colors, isMono, isGlas} from '../theme/colors';
 import type {Chat} from '../data/mockData';
 import {loadSession, saveSession, clearSession, loadPinStrict, savePin, loadPrefs, savePrefs} from './secureStore';
 import {setLangPref} from '../lib/i18n';
@@ -196,7 +196,11 @@ export function AppStateProvider({children}: {children: React.ReactNode}) {
         return until ? {...c, mutedUntil: until} : c;
       }).map(c =>
         // Glas-Optik (0.78): keine Kontaktfarben/Muster in Kästchen und Namen – nur Grau
-        isMono ? {...c, avatarBg: colors.cardAlt, avatarFg: colors.textPrimary, nameColor: undefined, avatarPat: undefined} : c,
+        isMono
+          ? {...c, avatarBg: colors.cardAlt, avatarFg: colors.textPrimary, nameColor: undefined, avatarPat: undefined}
+          : isGlas // Glas (14.12.): Kästchen neutrales Glas, nur die Buchstaben tragen die Kontaktfarbe
+            ? {...c, avatarBg: colors.cardAlt, avatarFg: c.nameColor ?? colors.avFg, nameColor: undefined, avatarPat: undefined}
+            : c,
       ),
     [messenger.realChats, people, avatars, mutes, gpics],
   );

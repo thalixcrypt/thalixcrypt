@@ -14,6 +14,9 @@
     <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
     <!-- 0.33: Sprachanrufe (Mikrofon wird erst beim ersten Anruf gefragt), Ton-Umschaltung, Bildschirm aus am Ohr -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 06.12.: Sprachnachricht nimmt auch bei gesperrtem Bildschirm echten Ton auf (media/RecordService) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Anruf bei gesperrtem Handy als Vollbild (0.51) -->
@@ -84,6 +87,13 @@
       </activity>
       <!-- QR-Scanner (0.21, ohne Google-Dienste) -->
       <activity
+        android:name=".RestartActivity"
+        android:exported="false"
+        android:process=":restart"
+        android:excludeFromRecents="true"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+      <activity
         android:name=".qr.QrScanActivity"
         android:exported="false"
         android:screenOrientation="portrait"
@@ -117,5 +127,9 @@
         android:grantUriPermissions="true">
         <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/clip_paths" />
       </provider>
+      <service
+        android:name=".media.RecordService"
+        android:exported="false"
+        android:foregroundServiceType="microphone" />
     </application>
 </manifest>

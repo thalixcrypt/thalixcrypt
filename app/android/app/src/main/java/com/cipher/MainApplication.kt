@@ -31,6 +31,8 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    // Neustart-Prozess (RestartActivity) braucht nichts von der App
+    if (processName().endsWith(RestartActivity.PROCESS_SUFFIX)) return
     // eigener Server (30.11.): gemerktes Zertifikat gilt für alle Abrufe der App (fetch läuft über OkHttp)
     com.cipher.net.ServerTrust.load(this)
     com.facebook.react.modules.network.OkHttpClientProvider.setOkHttpClientFactory {
@@ -42,4 +44,8 @@ class MainApplication : Application(), ReactApplication {
     loadReactNative(this)
     Tr.createChannels(this) // Benachrichtigungs-Kanäle (0.12/0.33, Namen in App-Sprache seit 0.55)
   }
+
+  private fun processName(): String =
+    if (android.os.Build.VERSION.SDK_INT >= 28) Application.getProcessName()
+    else runCatching { java.io.File("/proc/self/cmdline").readText().trimEnd('\u0000') }.getOrDefault("")
 }

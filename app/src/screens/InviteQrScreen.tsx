@@ -7,6 +7,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Path} from 'react-native-svg';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '../navigation/types';
+import ThemeBg from '../components/ThemeBg';
 import {colors} from '../theme/colors';
 import SecretBanner from '../components/SecretBanner';
 import ScreenHeader from '../components/ScreenHeader';
@@ -66,6 +67,7 @@ export default function InviteQrScreen({route, navigation}: Props) {
 
   return (
     <View style={[styles.container, {paddingTop: insets.top + (secret ? 0 : 6)}]}>
+      <ThemeBg />
       {secret && <SecretBanner />}
       <ScreenHeader title={t('Einladungs-Code')} onBack={() => navigation.goBack()} />
       <ScrollView contentContainerStyle={[styles.content, {paddingBottom: insets.bottom + 30}]}>

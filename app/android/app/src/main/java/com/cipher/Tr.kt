@@ -49,6 +49,9 @@ object Tr {
     "Speichern geht erst ab Android 10" to "Зберігати можна лише з Android 10",
     "In der Galerie gespeichert (Filme/thalixcrypt)." to "Збережено в галереї (Movies/thalixcrypt).",
     "Speichern hat nicht geklappt." to "Не вдалося зберегти.",
+    "Aufnahme" to "Запис",
+    "Zeigt an, dass gerade eine Sprachnachricht aufgenommen wird" to "Показує, що зараз записується голосове повідомлення",
+    "Sprachnachricht wird aufgenommen" to "Записується голосове повідомлення",
   )
 
   fun t(ctx: Context, de: String, en: String) =
@@ -91,5 +94,11 @@ object Tr {
       setShowBadge(true)
     }
     nm.createNotificationChannel(remind)
+    // 06.12.: Hinweis während der Aufnahme einer Sprachnachricht (Vordergrund-Dienst, siehe media/RecordService) – still
+    val rec = NotificationChannel("recording", t(ctx, "Aufnahme", "Recording"), NotificationManager.IMPORTANCE_LOW).apply {
+      description = t(ctx, "Zeigt an, dass gerade eine Sprachnachricht aufgenommen wird", "Shows that a voice message is being recorded")
+      setShowBadge(false)
+    }
+    nm.createNotificationChannel(rec)
   }
 }

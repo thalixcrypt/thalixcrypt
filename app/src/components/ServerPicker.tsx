@@ -39,7 +39,7 @@ export default function ServerPicker({
   onChange: (r: PickResult | null) => void;
   ownOnly?: boolean; // Einstellungen → Server: Wechsel weg von thalixcrypt.de
   light?: boolean; // Anmelde-Seite ist immer dunkel
-  fromLink?: boolean; // 0.140 (Fable-Prüfung 03.12.): Server kam über einen Link → erst nach Warnung + Häkchen gültig
+  fromLink?: boolean; // 0.140 (Sicherheitsprüfung 03.12.): Server kam über einen Link → erst nach Warnung + Häkchen gültig
 }) {
   // Wer einen fremden Server-Link schickt, bekommt Passwort und Nachrichten – darum wie beim Zuhause-Verbinden:
   // Warnung + Häkchen „selbst gescannt“, vorher gilt die Wahl nicht. Selbst gescannte QR-Codes brauchen das nicht.

@@ -11,9 +11,18 @@ import {navRef} from '../navigation/navRef';
 import type {HomeAlarm} from '../home/haRules';
 
 // Das Add-on schreibt „<Gerät> geöffnet“ auf Deutsch – hier in der App-Sprache anzeigen (30.11.)
+// Titel kommen vom Add-on auf Deutsch (17.12.: auch Wasser/Rauch/Gas, vorher stand „Wasser:“ in der englischen App)
 const alarmName = (n: string) => {
-  const m = /^(.+) geöffnet$/.exec(n);
-  return m ? t('{n} geöffnet', {n: m[1]}) : n;
+  let m = /^(.+) geöffnet$/.exec(n);
+  if (m) return t('{n} geöffnet', {n: m[1]});
+  m = /^Bewegung: (.+)$/.exec(n);
+  if (m) return t('Bewegung: {name}', {name: m[1]});
+  m = /^(Wasser|Rauchmelder|Gasmelder): (.+)$/.exec(n);
+  if (m) {
+    const name = m[2];
+    return m[1] === 'Wasser' ? t('Wasser: {name}', {name}) : m[1] === 'Rauchmelder' ? t('Rauchmelder: {name}', {name}) : t('Gasmelder: {name}', {name});
+  }
+  return n === 'Alarmanlage ausgelöst' ? t('Alarmanlage ausgelöst') : n;
 };
 
 // Notfall vom Zuhause-Bot (03.11., Entwurf docs/entwuerfe/zuhause-meldungen.png Bild 4): Vollbild über allem,
@@ -48,6 +57,66 @@ function useAck() {
     }
     ackHomeAlarm(a.id, how, username.toLowerCase());
   };
+}
+
+// Heimkommen bei scharfer Alarmanlage (19.12., Entwurf docs/entwuerfe/alarm-modi.png Bild 3): Eingangstür offen, noch kein
+// Alarm – Countdown bis till, 3 Sek. halten schaltet die Anlage aus. Läuft die Zeit ab, schickt das Add-on den echten Alarm.
+function EntryAlarm({alarm, family}: {alarm: HomeAlarm; family: boolean}) {
+  const insets = useSafeAreaInsets();
+  const {messenger} = useAppState();
+  const {bot} = useHome();
+  const [, tick] = useState(0);
+  const [sent, setSent] = useState(false);
+  const fill = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const iv = setInterval(() => tick(x => x + 1), 250);
+    return () => clearInterval(iv);
+  }, []);
+  const left = Math.max(0, Math.ceil(((alarm.till ?? 0) - Date.now()) / 1000));
+  useEffect(() => {
+    if (left <= 0) {
+      closeHomeAlarm();
+    }
+  }, [left]);
+  const off = () => {
+    if (bot) {
+      messenger.sendHome(bot, {t: 'ha-arm', on: false});
+      setTimeout(() => messenger.sendHome(bot, {t: 'ha-arm', on: false}), 4000); // Nachhol-Weg: einmal nachschicken
+    }
+    setSent(true);
+  };
+  const holdStart = () =>
+    Animated.timing(fill, {toValue: 1, duration: 3000, useNativeDriver: false}).start(({finished}) => {
+      if (finished) {
+        Vibration.vibrate(60);
+        off();
+      }
+    });
+  const holdEnd = () => {
+    fill.stopAnimation();
+    Animated.timing(fill, {toValue: 0, duration: 150, useNativeDriver: false}).start();
+  };
+  return (
+    <Modal visible transparent={false} animationType="fade" onRequestClose={closeHomeAlarm}>
+      <View style={[styles.full, styles.entryBg, {paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24}]}>
+        <Text style={styles.entryKicker}>{t('ALARMANLAGE · HEIMKOMMEN')}</Text>
+        <Text style={styles.entryTitle}>{alarmName(alarm.n)}</Text>
+        <Text style={styles.entryLbl}>{sent ? t('Schaltet aus …') : t('Alarm in')}</Text>
+        <Text style={styles.entryCount}>{`0:${String(left).padStart(2, '0')}`}</Text>
+        {family ? (
+          <Pressable onPressIn={sent ? undefined : holdStart} onPressOut={holdEnd} style={styles.entryBtn} accessibilityLabel={t('Alarmanlage ausschalten, 3 Sekunden halten')}>
+            <Animated.View style={[styles.entryFill, {width: fill.interpolate({inputRange: [0, 1], outputRange: ['0%', '100%']})}]} />
+            <Text style={styles.entryBtnText}>{t('Ausschalten')}</Text>
+            <Text style={styles.entryBtnSub}>{t('3 Sek. halten')}</Text>
+          </Pressable>
+        ) : null}
+        <Text style={styles.entryNote}>{t('Ausschalten geht auch mit einem Knopf zu Hause über Home Assistant. Schaltet niemand aus, kommt der Alarm an alle und die Sirene geht los.')}</Text>
+        <Pressable onPress={closeHomeAlarm} hitSlop={10}>
+          <Text style={styles.link}>{t('Schließen')}</Text>
+        </Pressable>
+      </View>
+    </Modal>
+  );
 }
 
 // Meldestufen (19.11., Entwurf docs/entwuerfe/zuhause-meldestufen.png): Stufe 1 (Einbruch) = Vollbild rot gestreift, blinkt,
@@ -115,6 +184,9 @@ export function HomeAlarmHost() {
   if (!alarm) {
     return null;
   }
+  if (alarm.k === 'entry') {
+    return <EntryAlarm alarm={alarm} family={family} />;
+  }
   const openHome = () => {
     closeHomeAlarm();
     if (navRef.isReady()) {
@@ -126,7 +198,7 @@ export function HomeAlarmHost() {
       <Modal visible transparent animationType="fade" onRequestClose={closeHomeAlarm}>
         <Pressable style={styles.dim} onPress={closeHomeAlarm} />
         <View style={[styles.warn, {top: insets.top + 14}]}>
-          <Text style={styles.warnKicker}>{t('GEFAHR IM HAUS')}</Text>
+          <Text style={styles.warnKicker}>{alarm.k === 'warn' ? t('AMTLICHE WARNUNG') : alarm.k === 'mon' ? t('ÜBERWACHUNG · 3× GEPRÜFT') : t('GEFAHR IM HAUS')}</Text>
           <Text style={styles.warnTitle}>{'⚠️ ' + alarmName(alarm.n)}</Text>
           <Text style={styles.warnText}>{t('heute {t} Uhr', {t: when(alarm.at)})}</Text>
           <View style={styles.warnBtns}>
@@ -248,6 +320,16 @@ export function HomeAlarmCard({hal, time}: {hal: HomeAlarm; time: string}) {
 
 const styles = StyleSheet.create({
   full: {flex: 1, backgroundColor: '#c01414', paddingHorizontal: 24, alignItems: 'stretch'},
+  entryBg: {backgroundColor: '#d9822b'},
+  entryKicker: {color: '#fff', fontSize: 13, fontWeight: '900', letterSpacing: 2, textAlign: 'center'},
+  entryTitle: {color: '#fff', fontSize: 26, fontWeight: '900', textAlign: 'center', marginTop: 12},
+  entryLbl: {color: '#fff', opacity: 0.9, fontSize: 15, textAlign: 'center', marginTop: 18},
+  entryCount: {color: '#fff', fontSize: 84, fontWeight: '900', textAlign: 'center', fontVariant: ['tabular-nums']},
+  entryBtn: {height: 76, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.35)', borderWidth: 2, borderColor: '#fff', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', marginTop: 18},
+  entryFill: {position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: 'rgba(255,255,255,0.35)'},
+  entryBtnText: {color: '#fff', fontSize: 20, fontWeight: '900'},
+  entryBtnSub: {color: '#fff', fontSize: 12.5, fontWeight: '700', marginTop: 2},
+  entryNote: {color: '#fff', fontSize: 13.5, lineHeight: 19, textAlign: 'center', backgroundColor: 'rgba(0,0,0,0.25)', borderRadius: 14, padding: 12, marginTop: 22},
   flash: {backgroundColor: '#fff'},
   ringOuter: {alignSelf: 'center', width: 150, height: 150, borderRadius: 75, backgroundColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center'},
   ring: {width: 112, height: 112, borderRadius: 56, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center'},

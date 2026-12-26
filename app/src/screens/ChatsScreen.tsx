@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // © 2026 thalixcrypt
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {currentHomeBot, setHomeBot} from '../home/homeStore';
 import HomeInviteCard, {isHomeInvite} from '../components/HomeInviteCard';
 import {clock} from '../lib/time';
@@ -13,13 +13,18 @@ import NamePrompt from '../components/NamePrompt';
 import SosButton, {SOS_ORANGE} from '../components/SosButton';
 import RequestsBanner from '../components/RequestsBanner';
 import {confirmDeleteChat} from '../components/confirmDelete';
+import {inChatList} from '../data/mockData';
 import {useAppState} from '../state/AppState';
 import {BackupReminder} from '../notes/ui/AreaShell';
 import {useAreas} from '../lib/uiPrefs';
 import {t} from '../lib/i18n';
 import FindFriendsCard from '../components/FindFriendsCard';
 import TermsChangedCard from '../components/TermsChangedCard';
+import NotifCard from '../components/NotifCard';
+import {useNotifCard} from '../lib/push';
 import AuthLostCard from '../components/AuthLostCard';
+import {NinaInviteCard, NinaWarnCards} from '../components/NinaCards';
+import {startNina} from '../lib/nina';
 import {askConfirm} from '../components/ConfirmSheet';
 import {shareInviteLink, shareMyName, scanInviteCode} from '../lib/invite';
 
@@ -30,8 +35,10 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Chats'>;
 // Ab 0.8: "+" unten rechts = neuer Chat, oben Hinweis auf Kontaktanfragen, gedrueckt halten = loeschen.
 export default function ChatsScreen({navigation}: Props) {
   const {openChats, secretChats, wipeAllChats, messenger, username, notebook, authLost} = useAppState();
+  const notifCard = useNotifCard();
   const secretUnread = secretChats.reduce((sum, c) => sum + c.unread, 0);
   const areas = useAreas(); // beide ausgeblendet → keine Sicherungs-Erinnerung (26.10.)
+  useEffect(() => startNina(), []); // NINA (20.12.): Abo abgleichen + Warnungen holen
   const [laterNow, setLaterNow] = useState(false); // Erinnerung in dieser Sitzung weggeklickt
   const [inviteBusy, setInviteBusy] = useState(false);
   const [findNote, setFindNote] = useState('');
@@ -73,7 +80,7 @@ export default function ChatsScreen({navigation}: Props) {
     <>
     <ChatListLayout
       variant="open"
-      chats={openChats}
+      chats={openChats.filter(inChatList)}
       emptyText={t('Noch keine Chats. Tipp unten auf + und schreib jemanden über den Username an – oder lade Freunde per Link oder QR-Code ein.')}
       emptySlot={
         <FindFriendsCard
@@ -91,7 +98,7 @@ export default function ChatsScreen({navigation}: Props) {
         confirmDeleteChat(chat, messenger.deleteChat, {
           amAdmin: (chat.admins ?? []).some(a => a.toLowerCase() === username.toLowerCase()),
           onLeave: messenger.leaveGroup,
-        })
+        }, messenger.deleteContact)
       }
       onWipe={wipeAllChats}
       offline={!messenger.online && !authLost} // 01.12.: abgelaufene Anmeldung zeigt die Karte, nicht „Offline“
@@ -101,6 +108,9 @@ export default function ChatsScreen({navigation}: Props) {
         <>
         <AuthLostCard onLoggedOut={() => navigation.reset({index: 0, routes: [{name: 'Onboarding'}]})} />
         <TermsChangedCard onRead={() => navigation.navigate('Legal', {kind: 'nutzung'})} />
+        <NotifCard />
+        <NinaWarnCards />
+        {notifCard ? null : <NinaInviteCard onYes={() => navigation.navigate('Nina')} />}
         {messenger.sosActive ? (
           <Pressable
             style={({pressed}) => [styles.sosBar, pressed && styles.pressed]}

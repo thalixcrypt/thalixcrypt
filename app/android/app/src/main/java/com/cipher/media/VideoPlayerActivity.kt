@@ -118,7 +118,7 @@ class VideoPlayerActivity : Activity(), TextureView.SurfaceTextureListener {
     bytes = pendingBytes
     canSave = pendingCanSave
     mime = pendingMime
-    // 0.140 (Fable-Prüfung 03.12.): Videos aus dem Geheimen Bereich (dort kein Speichern) wie der Rest des Geheimen Bereichs
+    // 0.140 (Sicherheitsprüfung 03.12.): Videos aus dem Geheimen Bereich (dort kein Speichern) wie der Rest des Geheimen Bereichs
     // schützen – keine Bildschirmfotos/-aufnahmen, kein Bild in der App-Übersicht
     if (!canSave) {
       window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)

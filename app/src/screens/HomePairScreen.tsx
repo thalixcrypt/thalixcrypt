@@ -5,12 +5,16 @@ import {View, Text, Pressable, StyleSheet, TextInput, ActivityIndicator, ScrollV
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '../navigation/types';
+import ThemeBg from '../components/ThemeBg';
 import {colors} from '../theme/colors';
 import {t, getLang} from '../lib/i18n';
 import {useAppState} from '../state/AppState';
 import {call, SERVER_URL} from '../state/serverApi';
 import {notePaired, setHomeBot, useHome} from '../home/homeStore';
 import {HouseIcon} from '../components/icons';
+import type {HaItem, ScanItem} from '../home/haModel';
+import {helpText} from './HomeScreen';
+import {openHelp} from '../lib/help';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'HomePair'>;
 
@@ -24,8 +28,8 @@ export const GUIDE_URL = SERVER_URL.replace(/\/$/, '') + '/zuhause';
 
 export default function HomePairScreen({navigation, route}: Props) {
   const insets = useSafeAreaInsets();
-  const {username, sessionToken, openChats} = useAppState();
-  const {bot, st} = useHome();
+  const {username, sessionToken, openChats, messenger} = useAppState();
+  const {bot, st, scan, scanAt} = useHome();
   const [code, setCode] = useState(clean(route.params?.code ?? ''));
   const [phase, setPhase] = useState<'ask' | 'busy' | 'done' | 'error'>('ask');
   const [err, setErr] = useState('');
@@ -78,11 +82,35 @@ export default function HomePairScreen({navigation, route}: Props) {
     return () => clearTimeout(tm);
   }, [phase, name]);
 
+  // Nach dem Verbinden gleich im Heimnetz suchen (19.12., User + Entwurf docs/entwuerfe/verbunden-scan.png):
+  // der Neuling sieht sofort, dass es funktioniert und welche Geräte es bei ihm gibt.
+  const [scanFrom, setScanFrom] = useState(0);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (phase !== 'done' || scanFrom || !name) {
+      return;
+    }
+    setScanFrom(Date.now());
+    messenger.sendHome(name, {t: 'ha-scan'});
+  }, [phase, scanFrom, name, messenger]);
+  const myScan = scanFrom && scanAt >= scanFrom ? scan : null;
+  const scanning = !!scanFrom && (!myScan || myScan.running);
+  useEffect(() => {
+    if (!scanning) {
+      return;
+    }
+    const iv = setInterval(() => tick(x => x + 1), 500);
+    return () => clearInterval(iv);
+  }, [scanning]);
+  const scanSecs = scanFrom ? (Date.now() - scanFrom) / 1000 : 0;
+  const scanSilent = !myScan && scanSecs > 15; // altes Add-on ohne Suche
+  const chips = st ? summary(st.items) : [];
+
   const finish = () => navigation.reset({index: 1, routes: [{name: 'Chats'}, {name: 'Home', params: {tab: true}}]} as never);
-  const count = st ? st.items.filter(i => i.g !== 'people').length : 0;
 
   return (
     <View style={[styles.container, {paddingTop: insets.top + 24, paddingBottom: insets.bottom + 20}]}>
+      <ThemeBg />
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.orb}>
           {phase === 'done' ? <Text style={styles.check}>✓</Text> : <HouseIcon size={44} color={colors.onNeon} />}
@@ -127,7 +155,51 @@ export default function HomePairScreen({navigation, route}: Props) {
         ) : (
           <>
             <Text style={styles.title}>{t('Dein Zuhause ist verbunden')}</Text>
-            <Text style={styles.intro}>{t('Home Assistant hat {n} Geräte geschickt. Ab jetzt meldet sich dein Zuhause bei dir.', {n: count})}</Text>
+            <Text style={styles.intro}>
+              {myScan && !myScan.running && myScan.items.length
+                ? t('{n} Geräte im Heimnetz – {m} lassen sich steuern.', {n: myScan.count, m: myScan.items.length})
+                : t('Es funktioniert – hier ist, was wir gefunden haben.')}
+            </Text>
+            <Text style={styles.sec}>{t('HOME ASSISTANT KENNT SCHON')}</Text>
+            {chips.length ? (
+              <View style={styles.chips}>
+                {chips.map(c => (
+                  <View key={c} style={styles.chip}>
+                    <Text style={styles.chipText}>{c}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <View style={styles.card}>
+                <Text style={styles.hint}>
+                  {t('Noch keine Geräte – das ist bei einem neuen Home Assistant normal. Unten siehst du, was wir in deinem Heimnetz gefunden haben. Tür- und Fenstersensoren brauchst du für die Alarmanlage.')}
+                </Text>
+              </View>
+            )}
+            {scanning && !scanSilent ? (
+              <>
+                <Text style={styles.sec}>{t('SUCHE IM HEIMNETZ …')}</Text>
+                <View style={styles.card}>
+                  <View style={styles.li}>
+                    <ActivityIndicator color={colors.neonGreen} />
+                    <View style={{flex: 1}}>
+                      <Text style={styles.liName}>{(myScan?.count ?? 0) === 1 ? t('Bisher gefunden: 1 Gerät') : t('Bisher gefunden: {n} Geräte', {n: myScan?.count ?? 0})}</Text>
+                      <Text style={styles.liSub}>{t('Geräte ohne Strom findet man nicht')}</Text>
+                    </View>
+                  </View>
+                  <View style={styles.track}>
+                    <View style={[styles.fill, {width: `${Math.min(95, Math.round((scanSecs / 14) * 100))}%`}]} />
+                  </View>
+                </View>
+              </>
+            ) : null}
+            {myScan && !myScan.running ? <ScanGroups items={myScan.items} onAdd={key => messenger.sendHome(name, {t: 'ha-add', key})} /> : null}
+            {!chips.length ? (
+              <Text style={styles.note2}>
+                {t('So bekommst du mehr Geräte in Home Assistant: ')}
+                <Text style={styles.link} onPress={() => openHelp('home-assistant')}>{t('Hilfe ›')}</Text>
+              </Text>
+            ) : null}
           </>
         )}
       </ScrollView>
@@ -147,11 +219,105 @@ export default function HomePairScreen({navigation, route}: Props) {
           )}
         </>
       ) : (
-        <Pressable onPress={finish} style={({pressed}) => [phase === 'done' ? styles.btn : styles.btn2, pressed && {opacity: 0.85}]}>
-          <Text style={phase === 'done' ? styles.btnText : styles.btn2Text}>{phase === 'done' ? t('Zu meinem Zuhause') : t('Später')}</Text>
+        <Pressable onPress={finish} style={({pressed}) => [phase === 'done' && !scanning ? styles.btn : styles.btn2, pressed && {opacity: 0.85}]}>
+          <Text style={phase === 'done' && !scanning ? styles.btnText : styles.btn2Text}>
+            {phase !== 'done' ? t('Später') : scanning ? t('Weiter zu meinem Zuhause') : t('Zu meinem Zuhause')}
+          </Text>
         </Pressable>
       )}
     </View>
+  );
+}
+
+// Kurzfassung des Stands: was Home Assistant schon kennt (Wetter allein zählt nicht als Gerät)
+function summary(items: HaItem[]): string[] {
+  const its = items.filter(i => i.g !== 'people' && !i.id.startsWith('thx.'));
+  const n = (f: (i: HaItem) => boolean) => its.filter(f).length;
+  const out: string[] = [];
+  const add = (c: number, one: string, many: string) => c && out.push(c === 1 ? one : many.replace('{n}', String(c)));
+  add(n(i => i.k === 'light'), '💡 ' + t('1 Lampe'), '💡 ' + t('{n} Lampen'));
+  add(n(i => i.g === 'opening' && (i.k === 'door' || i.k === 'window' || i.k === 'opening')), '🚪 ' + t('1 Tür/Fenster'), '🚪 ' + t('{n} Türen & Fenster'));
+  add(n(i => i.k === 'motion'), '🏃 ' + t('1 Bewegungsmelder'), '🏃 ' + t('{n} Bewegungsmelder'));
+  add(n(i => i.k === 'water'), '💧 ' + t('1 Wassersensor'), '💧 ' + t('{n} Wassersensoren'));
+  add(n(i => i.k === 'switch'), '🔌 ' + t('1 Steckdose'), '🔌 ' + t('{n} Steckdosen'));
+  add(n(i => i.g === 'media'), '📺 ' + t('1 Gerät Musik & TV'), '📺 ' + t('{n} Geräte Musik & TV'));
+  add(n(i => i.g === 'climate'), '🌡 ' + t('1 Klima-Fühler'), '🌡 ' + t('{n} Klima-Fühler'));
+  add(n(i => i.g === 'alarm'), '🚨 ' + t('1 Alarm/Sirene'), '🚨 ' + t('{n} Alarm/Sirenen'));
+  if (its.some(i => i.g === 'fritz')) {
+    out.push('📶 FRITZ!Box');
+  }
+  if (its.some(i => i.k === 'pihole')) {
+    out.push('🛡 Pi-hole');
+  }
+  const w = its.find(i => i.g === 'weather');
+  if (out.length && w) {
+    out.push('☀️ ' + t('Wetter') + (w.t !== undefined ? ' ' + Math.round(w.t) + '°' : ''));
+  }
+  return out;
+}
+
+// Ergebnis der Suche wie unter der Lupe auf Zuhause: hinzufügen / braucht Passwort (Tipp = Anleitung) / schon da
+function ScanGroups({items, onAdd}: {items: ScanItem[]; onAdd: (key: string) => void}) {
+  const [adding, setAdding] = useState<string[]>([]);
+  const [open, setOpen] = useState<string | null>(null);
+  const groups: Array<[ScanItem['how'], string]> = [
+    ['add', t('NEU – MIT EINEM TIPP HINZUFÜGEN')],
+    ['pw', t('NEU – BRAUCHT EIN PASSWORT')],
+    ['known', t('SCHON IN HOME ASSISTANT')],
+  ];
+  return (
+    <>
+      {groups.map(([how, label]) => {
+        const list = items.filter(i => i.how === how);
+        return list.length ? (
+          <View key={how}>
+            <Text style={styles.sec}>{label}</Text>
+            <View style={styles.card}>
+              {list.map((i, x) => {
+                const h = open === i.key ? helpText(i) : null;
+                return (
+                  <View key={i.key} style={x > 0 && styles.liTop}>
+                    <Pressable style={styles.li} disabled={how !== 'pw'} onPress={() => setOpen(open === i.key ? null : i.key)}>
+                      <Text style={styles.liIcon}>{i.icon || '🔌'}</Text>
+                      <View style={{flex: 1}}>
+                        <Text style={styles.liName} numberOfLines={2}>{t(i.n)}</Text>
+                        {i.sub ? <Text style={styles.liSub}>{t(i.sub)}</Text> : null}
+                      </View>
+                      {how === 'add' ? (
+                        adding.includes(i.key) ? (
+                          <Text style={styles.liSub}>{t('wird hinzugefügt …')}</Text>
+                        ) : (
+                          <Pressable
+                            style={({pressed}) => [styles.add, pressed && {opacity: 0.8}]}
+                            onPress={() => {
+                              setAdding(a => [...a, i.key]);
+                              onAdd(i.key);
+                            }}>
+                            <Text style={styles.addText}>{t('Hinzufügen')}</Text>
+                          </Pressable>
+                        )
+                      ) : how === 'known' ? (
+                        <Text style={styles.ok}>✓</Text>
+                      ) : (
+                        <Text style={styles.chev}>{h ? '⌄' : '›'}</Text>
+                      )}
+                    </Pressable>
+                    {h ? (
+                      <View style={styles.help}>
+                        <Text style={styles.liSub}>{h.intro}</Text>
+                        {h.steps.map((st2, n2) => (
+                          <Text key={n2} style={styles.helpStep}>{n2 + 1 + '. ' + st2}</Text>
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        ) : null;
+      })}
+    </>
   );
 }
 
@@ -188,4 +354,24 @@ const styles = StyleSheet.create({
   btn2Text: {color: colors.textPrimary, fontSize: 15, fontWeight: '700'},
   note: {color: colors.textMuted, fontSize: 12, textAlign: 'center', marginTop: 12},
   link: {color: colors.accentText, textDecorationLine: 'underline'},
+  sec: {color: colors.textMuted, fontSize: 11.5, fontWeight: '800', letterSpacing: 1, marginTop: 16, marginBottom: 7, marginLeft: 2},
+  chips: {flexDirection: 'row', flexWrap: 'wrap', gap: 7},
+  chip: {backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: 18, paddingHorizontal: 11, paddingVertical: 5},
+  chipText: {color: colors.textPrimary, fontSize: 13.5},
+  card: {backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 2},
+  hint: {color: colors.textSecondary, fontSize: 13, lineHeight: 19, paddingVertical: 10},
+  li: {flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9},
+  liTop: {borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border},
+  liIcon: {fontSize: 19, width: 28, textAlign: 'center'},
+  liName: {color: colors.textPrimary, fontSize: 14.5, fontWeight: '700'},
+  liSub: {color: colors.textSecondary, fontSize: 12.5, lineHeight: 17},
+  add: {backgroundColor: colors.neonGreen, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6},
+  addText: {color: colors.onNeon, fontSize: 12.5, fontWeight: '800'},
+  ok: {color: '#4CC777', fontSize: 17, fontWeight: '900'},
+  chev: {color: colors.textMuted, fontSize: 18},
+  help: {paddingLeft: 38, paddingBottom: 10, gap: 4},
+  helpStep: {color: colors.textPrimary, fontSize: 13, lineHeight: 18},
+  track: {height: 5, borderRadius: 3, backgroundColor: colors.border, marginBottom: 10},
+  fill: {height: 5, borderRadius: 3, backgroundColor: colors.neonGreen},
+  note2: {color: colors.textSecondary, fontSize: 12.5, marginTop: 14},
 });

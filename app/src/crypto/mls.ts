@@ -24,7 +24,7 @@ const STORE = 'cipher.mls';
 const BATCH = 10; // so viele Pakete auf einmal hochladen
 const REFILL_BELOW = 4; // nachfüllen, wenn beim Server weniger liegen
 const KEEP_LOCAL = 60; // so viele (evtl. schon vergebene) geheime Teile aufheben
-const RESORT_DAYS = 7; // Reserve-Paket so oft erneuern (Fable-Prüfung 18.11.: vorher nie – alte Willkommen blieben ewig gültig)
+const RESORT_DAYS = 7; // Reserve-Paket so oft erneuern (Sicherheitsprüfung 18.11.: vorher nie – alte Willkommen blieben ewig gültig)
 
 declare const TextEncoder: {new (): {encode(s: string): Uint8Array}};
 

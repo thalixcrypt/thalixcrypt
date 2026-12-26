@@ -4,7 +4,7 @@ import React, {useRef, useState} from 'react';
 import {View, Text, Pressable, ScrollView, StyleSheet, Animated, PanResponder} from 'react-native';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '../../navigation/types';
-import {colors, isGlass} from '../../theme/colors';
+import {colors, isGlass, isGlas} from '../../theme/colors';
 import {useAppState} from '../../state/AppState';
 import {askConfirm} from '../../components/ConfirmSheet';
 import HeaderIconButton from '../../components/HeaderIconButton';
@@ -120,7 +120,7 @@ export default function NotesScreen({navigation, route}: Props) {
         </Text>
         {list ? (
           <View style={styles.prog}>
-            <View style={[styles.progFill, {width: `${p.total ? Math.max(3, Math.round((p.done / p.total) * 100)) : 0}%`}]} />
+            <View style={[styles.progFill, isGlas && styles.progFillGlas, {width: `${p.total ? Math.max(3, Math.round((p.done / p.total) * 100)) : 0}%`}]} />
           </View>
         ) : null}
         <Text style={styles.small} numberOfLines={1}>
@@ -305,6 +305,7 @@ const styles = StyleSheet.create({
   listMeta: {color: colors.listAccent, fontWeight: '700'},
   prog: {height: 6, borderRadius: 3, backgroundColor: isGlass ? colors.line : '#24313A', marginTop: 8, overflow: 'hidden'},
   progFill: {height: '100%', borderRadius: 3, backgroundColor: colors.listAccent},
+  progFillGlas: {backgroundColor: 'transparent', backgroundImage: 'linear-gradient(90deg, #6D6CF2 0%, #5CCBF2 70%, #E6F7FF 100%)'}, // Glas (14.12.)
   small: {color: colors.textMuted, fontSize: 12, marginTop: 6},
   pressed: {opacity: 0.8},
 });

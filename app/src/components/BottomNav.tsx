@@ -164,7 +164,7 @@ const GLASS = (() => {
   const dark = optik !== 'hell';
   return {
     dark,
-    tint: optik === 'hell' ? 'rgba(255,255,255,0.30)' : optik === 'dunkel' ? 'rgba(30,31,34,0.30)' : 'rgba(22,24,20,0.32)',
+    tint: optik === 'hell' ? 'rgba(255,255,255,0.30)' : optik === 'dunkel' ? 'rgba(30,31,34,0.30)' : optik === 'glas' ? 'rgba(26,28,48,0.34)' : 'rgba(22,24,20,0.32)',
     rim: dark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.75)',
     rimTop: dark ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.95)',
     icon: optik === 'hell' ? '#3C3C43' : '#D6D9D0',
@@ -172,11 +172,11 @@ const GLASS = (() => {
     lens: (accent: string) =>
       optik === 'hell'
         ? {backgroundColor: 'rgba(255,255,255,0.70)', borderColor: 'rgba(255,255,255,0.95)'}
-        : optik === 'dunkel'
+        : optik === 'dunkel' || optik === 'glas'
           ? {backgroundColor: 'rgba(255,255,255,0.16)', borderColor: 'rgba(255,255,255,0.38)'}
           : {backgroundColor: accent + '2E', borderColor: accent + '73'},
     pearl: (accent: string) => accent,
-    shine: optik === 'bunt' ? 'rgba(255,255,255,0.32)' : null, // Glanz oben auf der +-Perle
+    shine: optik === 'bunt' || optik === 'glas' ? 'rgba(255,255,255,0.32)' : null, // Glanz oben auf der +-Perle
     onPearl: colors.onNeon,
     shadow: {shadowColor: '#000', shadowOpacity: dark ? 0.5 : 0.18, shadowRadius: 18, shadowOffset: {width: 0, height: 10}},
   };

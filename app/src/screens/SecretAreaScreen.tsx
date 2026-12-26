@@ -10,6 +10,7 @@ import HeaderIconButton from '../components/HeaderIconButton';
 import {BackArrowIcon} from '../components/icons';
 import {useAppState} from '../state/AppState';
 import {confirmDeleteChat} from '../components/confirmDelete';
+import {inChatList} from '../data/mockData';
 import {t} from '../lib/i18n';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'SecretArea'>;
@@ -23,14 +24,14 @@ export default function SecretAreaScreen({navigation}: Props) {
     <>
     <ChatListLayout
       variant="secret"
-      chats={secretChats}
+      chats={secretChats.filter(inChatList)}
       emptyText={t('Keine geheimen Chats. Mit + startest du einen Chat, der nur hier im Geheimen Bereich auftaucht.')}
       onOpenChat={chat => navigation.navigate('Conversation', {chat, secret: true})}
       onLongPressChat={chat =>
         confirmDeleteChat(chat, messenger.deleteChat, {
           amAdmin: (chat.admins ?? []).some(a => a.toLowerCase() === username.toLowerCase()),
           onLeave: messenger.leaveGroup,
-        })
+        }, messenger.deleteContact)
       }
       offline={!messenger.online && !authLost} // 01.12.: abgelaufene Anmeldung zeigt die Karte, nicht „Offline“
       onWipe={wipeAllChats}

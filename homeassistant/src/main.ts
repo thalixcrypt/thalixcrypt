@@ -13,11 +13,12 @@
 // Hermes-Agent (User 25.10.: „Nachrichten statt über Telegram über den Messenger“): mit THX_API_PORT läuft zusätzlich
 // eine kleine Schnittstelle nur auf 127.0.0.1 (Schlüssel in $THX_DATA/api-token), die das Hermes-Plugin nutzt:
 //  GET /events?after=<n>&wait=<s>  → eingegangene Nachrichten   POST /send {to, text}  → verschlüsselt senden   GET /status
-import {webcrypto, randomBytes, timingSafeEqual, createDecipheriv, createCipheriv} from 'node:crypto';
+import {webcrypto, randomBytes, timingSafeEqual, createDecipheriv, createCipheriv, createHash} from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
+import {execFile} from 'node:child_process';
 import WebSocket from 'ws';
 import {subtleShim} from '../../app/src/crypto/subtleShim';
 import {setServer, call} from './shims/serverApi';
@@ -32,7 +33,8 @@ import {radioSound} from './radioSound';
 import {FIRETV_KEYS, MAX_CUSTOM, ONKYO_INPUT, ONKYO_NET, RC_DEVS, TV_KEYS, type RcDev, type RcView} from '../../app/src/home/haRemote';
 import {applyFamSet, famCanControl, famView, type FamFile} from '../../app/src/home/haFamily';
 import {SAY_PAUSE_MS, SAY_ROUNDS, sayVolume, validSayReq, type RadioSet, type SayStatus} from '../../app/src/home/haSay';
-import {applyChange, defaultRules, validRules, RULE_LEVEL, type HaArm, type HaRule, type HaRulesView, type HomeNote, type RuleKind} from '../../app/src/home/haRules';
+import {MON_DEFAULT, MON_EVERY_MS, isMesh, monDur, monStep, type MonSet, type MonTrack, type MonView} from '../../app/src/home/haMon';
+import {applyChange, defaultRules, validRules, validAlarmCfg, wxKindOf, ALARM_CFG_DEFAULT, ENTRY_NAME, RULE_LEVEL, WX_DEFAULT, WX_INFO, type AlarmCfg, type ArmMode, type HaArm, type HaRule, type HaRulesView, type HomeNote, type HomeWarn, type Level, type RuleKind} from '../../app/src/home/haRules';
 
 Object.defineProperty(globalThis, 'crypto', {
   value: {getRandomValues: webcrypto.getRandomValues.bind(webcrypto), subtle: subtleShim},
@@ -232,7 +234,7 @@ async function login(): Promise<string> {
 }
 
 const rid = () => randomBytes(15).toString('base64url');
-type State = {greeted: string[]; told?: string[]; batLow?: string[]; trustV?: number; trustTold?: string[]; avatarSent?: Record<string, number>; invited?: Record<string, number>}; // told: schon gemeldete Updates („entity@version“), batLow: schon gemeldete leere Batterien
+type State = {greeted: string[]; told?: string[]; batLow?: string[]; trustV?: number; trustTold?: string[]; avatarSent?: Record<string, number>; invited?: Record<string, number>; warnTold?: string[]}; // told: schon gemeldete Updates („entity@version“), batLow: schon gemeldete leere Batterien
 const state: State = readJson<State>('state.json') ?? {greeted: []};
 
 // ---------- Benachrichtigungen (03.11., Entwurf docs/entwuerfe/zuhause-meldungen.png) + Alarmanlage (zuhause-alarmknopf.png)
@@ -241,7 +243,7 @@ const state: State = readJson<State>('state.json') ?? {greeted: []};
 // Verwalter = Besitzer aus dem Verbinden, sonst (alte Installationen) erster Eintrag in allowed_users
 let ADMIN = '';
 let PEOPLE: string[] = [];
-type RulesFile = {v: number; rules: HaRule[]; known: string[]; arm: HaArm};
+type RulesFile = {v: number; rules: HaRule[]; known: string[]; arm: HaArm; ac?: AlarmCfg}; // ac fehlt = Verwalter hat noch nichts eingestellt (19.12.)
 let rules: RulesFile = {v: 1, rules: [], known: [], arm: {on: false, at: 0, by: ''}};
 function initRules() {
   ADMIN = OWNER() || lc(opts.allowed_users?.[0] || '');
@@ -252,6 +254,7 @@ function initRules() {
     rules: validRules(rf0?.rules ?? defaultRules(PEOPLE, ADMIN), PEOPLE, ADMIN),
     known: rf0?.known ?? PEOPLE,
     arm: rf0?.arm ?? {on: false, at: 0, by: ''},
+    ...(rf0?.ac ? {ac: validAlarmCfg(rf0.ac)} : {}),
   };
   // neu erlaubte Personen bekommen die Notfälle gleich mit (der Verwalter kann es danach ändern)
   const fresh = PEOPLE.filter(u => !rules.known.includes(u));
@@ -261,6 +264,7 @@ function initRules() {
   rules.known = PEOPLE;
 }
 const saveRules = () => writeJson('rules.json', rules);
+const MOTION = ['motion', 'occupancy', 'presence']; // Bewegungsmelder (zählen nur bei „Abwesend“)
 // Meldungen-Liste (19.11., Meldestufen): to = an wen; cap = wessen App die Liste kennt (hat ha-notes-req geschickt) –
 // an die gehen Hinweise der Stufe 3 nur noch in die Liste (ohne Ton), ältere Apps bekommen weiter eine Chat-Nachricht
 type NotesFile = {list: (HomeNote & {to: string[]})[]; cap: string[]};
@@ -293,7 +297,7 @@ async function main() {
   }
   let token = await login();
   await ensureKeyPackages(token, NAME);
-  // ---------- Ausweis-Prüfung (1.14.0, Fable-Prüfung 18.11.): wechselt der Schlüssel eines erlaubten Nutzers (neues Handy –
+  // ---------- Ausweis-Prüfung (1.14.0, Sicherheitsprüfung 18.11.): wechselt der Schlüssel eines erlaubten Nutzers (neues Handy –
   // oder jemand mit Server-Zugang gibt sich als er aus), nimmt der Bot von ihm nichts mehr an und schickt ihm nichts mehr,
   // bis jemand in Home Assistant das Skript „thalixcrypt: <name> wieder freigeben“ ausführt (Ereignis thalixcrypt_trust).
   const blocked = new Set<string>();
@@ -613,23 +617,45 @@ async function main() {
   let reg: {at: number; e: any[]; d: any[]; a: any[]} = {at: 0, e: [], d: [], a: []};
   const watchers = new Map<string, number>(); // wer die Seite gerade offen hat (bis wann Änderungen schicken)
   let raw = new Map<string, any>(); // letzter Rohstand aller Entitäten (für „Zu Hause“ und die FRITZ!Box-Liste)
+  const noReg = new Set<string>(); // Entitäten ohne Eintrag in der Liste (z. B. zone.home) – lösen kein Neuholen aus
+  const loadReg = async () => {
+    const [e, d, a] = await Promise.all([
+      haCall({type: 'config/entity_registry/list'}),
+      haCall({type: 'config/device_registry/list'}),
+      haCall({type: 'config/area_registry/list'}).catch(() => []), // Räume für die Kategorien-Seiten (1.8.0)
+    ]);
+    reg = {at: Date.now(), e, d, a};
+  };
   const snapshot = async (): Promise<HaState> => {
+    let fresh = false;
     if (Date.now() - reg.at > 10 * 60e3) {
-      const [e, d, a] = await Promise.all([
-        haCall({type: 'config/entity_registry/list'}),
-        haCall({type: 'config/device_registry/list'}),
-        haCall({type: 'config/area_registry/list'}).catch(() => []), // Räume für die Kategorien-Seiten (1.8.0)
-      ]);
-      reg = {at: Date.now(), e, d, a};
+      await loadReg();
+      fresh = true;
     }
     const states = await haCall({type: 'get_states'});
+    // 05.12.: Gerät taucht auf, das die gemerkte Liste noch nicht kennt (PS5-Internetschalter stand unter „Licht & Strom“) →
+    // Liste sofort neu holen statt bis zu 10 Min. falsch einzusortieren (höchstens 1×/Min.)
+    const unknown = (known: Set<string>) => states.map((x: any) => x.entity_id as string).filter((id: string) => !known.has(id) && !noReg.has(id));
+    let miss = unknown(new Set(reg.e.map((x: any) => x.entity_id)));
+    if (miss.length && !fresh && Date.now() - reg.at > 60e3) {
+      await loadReg();
+      fresh = true;
+      miss = unknown(new Set(reg.e.map((x: any) => x.entity_id)));
+    }
+    if (fresh) {
+      miss.forEach(id => noReg.add(id));
+    }
     raw = new Map(states.map((x: any) => [x.entity_id, x]));
     const st = buildHaState(states, reg.e, reg.d, reg.a);
     await addFavorites(st);
     addUsage(st);
     st.items.push(srvItem());
     // Alarmanlage des Add-ons (03.11.): steht ganz oben auf der Zuhause-Seite
-    st.items.unshift({id: 'thx.alarm', n: 'Alarmanlage', g: 'alarm', k: 'thx', st: rules.arm.on ? 'on' : 'off', ...(rules.arm.by ? {v: rules.arm.by.slice(0, 20)} : {}), ...(rules.arm.at ? {since: rules.arm.at} : {})});
+    // 19.12.: am = Modus, till = Zeit zum Rausgehen/Ausschalten läuft, ent = Eingangstür offen, mo = Bewegungsmelder da („Abwesend“ wählbar)
+    const ar = rules.arm;
+    const hasMotion = [...raw.values()].some(x => String(x.entity_id).startsWith('binary_sensor.') && MOTION.includes(x.attributes?.device_class));
+    st.items.unshift({id: 'thx.alarm', n: 'Alarmanlage', g: 'alarm', k: 'thx', st: ar.on ? 'on' : 'off', ...(ar.by ? {v: ar.by.slice(0, 20)} : {}), ...(ar.at ? {since: ar.at} : {}),
+      ...(ar.on ? {am: ar.m ?? 'night'} : {}), ...(ar.entry ? {till: ar.entry.till, ent: ar.entry.n.slice(0, 40)} : ar.exitTill ? {till: ar.exitTill} : {}), ...(hasMotion ? {mo: 1} : {})});
     lastState = st;
     return lastState;
   };
@@ -878,6 +904,206 @@ async function main() {
           ...(sw ? {sw: sw.entity_id, ok: raw.get(sw.entity_id)?.state !== 'off'} : {}),
         };
       });
+  // ---------- Überwachung intern (User 14.12., Entwurf docs/entwuerfe/zuhause-ueberwachung.png): jede Minute Internet (FRITZ!Box),
+  // WLAN (Funknetze der FRITZ!Box) und die ausgewählten Geräte (Ping an die Adresse aus der FRITZ!Box-Liste) prüfen.
+  // 3 Fehlversuche hintereinander = weg → Meldung (Regel 'mon', Stufe 2 oder leise 3); wieder da → Entwarnung mit Dauer.
+  type MonFile = {v: number; inet: boolean; wlan: boolean; loud: boolean; w: string[] | null; net: [number, number][]}; // w null = Standard-Auswahl; net = [Zeit, 1 ok | 0 weg]
+  const mon: MonFile = {v: 1, inet: true, wlan: true, loud: true, w: null, net: [], ...(readJson<Partial<MonFile>>('monitor.json') ?? {})};
+  mon.net = (mon.net ?? []).filter(c => Date.now() - c[0] < 864e5);
+  let monSaved = Date.now();
+  const saveMon = () => {
+    monSaved = Date.now();
+    writeJson('monitor.json', mon);
+  };
+  const monT = new Map<string, MonTrack>(); // Stand je Gerät/Funknetz (nur Arbeitsspeicher)
+  let monNet: MonTrack | undefined;
+  let monAt = 0;
+  let pingBroken = false; // Ping geht im Container nicht (fehlendes Recht) → Geräte nur über die FRITZ!Box-Liste
+  const pingMs = (ip: string) =>
+    new Promise<number | null>(res => {
+      const args = process.platform === 'darwin' ? ['-c', '1', '-t', '2', ip] : ['-c', '1', '-W', '2', ip];
+      execFile('ping', args, {timeout: 4000}, (err, out, errOut) => {
+        const m = /time[=<]([\d.]+)/.exec(String(out));
+        if (m) {
+          return res(parseFloat(m[1]));
+        }
+        if (err && /permission|not permitted|socket/i.test(String(errOut) + String(err.message))) {
+          if (!pingBroken) {
+            log('Überwachung: Ping nicht erlaubt – nehme die Geräteliste der FRITZ!Box.');
+          }
+          pingBroken = true;
+        }
+        res(null);
+      });
+    });
+  const monCands = () =>
+    reg.e
+      .filter(e => e.platform === 'fritz' && e.entity_id.startsWith('device_tracker.') && !e.disabled_by)
+      .map(e => {
+        const s = raw.get(e.entity_id);
+        const n = (devName(e.device_id) || String(s?.attributes?.friendly_name || e.entity_id)).slice(0, 40);
+        const ip = String(s?.attributes?.ip || '');
+        return {id: e.entity_id as string, n, ip: /^[0-9a-f.:]{3,45}$/i.test(ip) ? ip : '', home: s?.state === 'home'};
+      });
+  const monWatched = (c: {id: string; n: string}) => (mon.w ? mon.w.includes(c.id) : MON_DEFAULT.test(c.n) && !ownIps().has(raw.get(c.id)?.attributes?.ip));
+  const monBands = () =>
+    reg.e
+      .filter(e => e.platform === 'fritz' && e.entity_id.startsWith('switch.') && /wi_?fi|wlan/i.test(e.entity_id) && !/guest|gast/i.test(e.entity_id) && !e.disabled_by)
+      .map(e => {
+        const id = e.entity_id as string;
+        const band = /2_4/.test(id) ? '2,4 GHz' : /6_?ghz/.test(id) ? '6 GHz' : /5_?ghz/.test(id) ? '5 GHz' : '';
+        return {id, n: band ? `WLAN ${band}` : String(raw.get(id)?.attributes?.friendly_name || id).replace(/^.*?(Wi-?Fi|WLAN)\s*/i, 'WLAN ').slice(0, 30), on: raw.get(id)?.state === 'on'};
+      });
+  const monAlert = new Map<string, string>(); // Gerät → offene orange Karte (geht bei „wieder da“ von selbst zu)
+  const monTell = async (key: string, title: string, text: string, up = false) => {
+    log('Überwachung:', title);
+    const open = up ? active.get(monAlert.get(key) ?? '') : undefined;
+    monAlert.delete(key);
+    if (open && !open.done) {
+      // Karte schließen: als erledigt melden, die Entwarnung steht als Text dabei
+      open.done = {by: NAME, how: 'me'};
+      if (open.timer) {
+        clearInterval(open.timer);
+      }
+      for (const u of open.to) {
+        await send(u, text, {hal: {id: open.id, n: open.n, at: open.at, k: 'mon', lv: 2, done: open.done}}, false).catch(() => null);
+      }
+      await putNote({id: open.id, k: open.k, lv: open.lv, n: open.n, at: open.at, done: open.done}, open.to);
+      await notifyRule('mon', text, title, undefined, 3);
+      return;
+    }
+    const id = await notifyRule('mon', text, title, undefined, up || !mon.loud ? 3 : 2);
+    if (id && !up) {
+      monAlert.set(key, id);
+    }
+  };
+  const monCheck = async () => {
+    if (!HA_MODE || !raw.size) {
+      return;
+    }
+    const now = Date.now();
+    monAt = now;
+    // Internet: FRITZ!Box „verbunden“ (ohne FRITZ!Box: unser Server erreichbar)
+    const conn = fritzOf('is_connected', 'binary_sensor')?.entity_id;
+    const cs = conn ? raw.get(conn)?.state : undefined;
+    const lastSrv = checks[checks.length - 1];
+    const netOk = cs === 'on' ? true : cs === 'off' ? false : lastSrv ? lastSrv[1] >= 0 : true;
+    mon.net.push([now, netOk ? 1 : 0]);
+    mon.net = mon.net.filter(c => now - c[0] < 864e5);
+    const n = monStep(monNet, netOk ? 1 : null, now);
+    monNet = n.t;
+    if (n.change === 'up' && mon.inet && n.was) {
+      // während des Ausfalls kann nichts raus → Meldung erst jetzt (20 s warten, bis auch der Weg zum Server wieder steht)
+      setTimeout(() => monTell('inet', `Internet war ${monDur(now - n.was!)} weg`, `🌐 Internet war ${monDur(now - n.was!)} weg (${clock(n.was!)}–${clock(now)}). Jetzt wieder verbunden.`, true), 20000);
+    }
+    // WLAN der FRITZ!Box
+    for (const b of monBands()) {
+      const r = monStep(monT.get(b.id), b.on ? 1 : null, now);
+      monT.set(b.id, r.t);
+      if (mon.wlan && r.change === 'down') {
+        await monTell(b.id, `${b.n} ist aus`, `📶 ${b.n} der FRITZ!Box ist aus (3× geprüft, seit ${clock(now)}).`);
+      } else if (mon.wlan && r.change === 'up' && r.was) {
+        await monTell(b.id, `${b.n} wieder an`, `✅ ${b.n} ist wieder an (war ${monDur(now - r.was)} aus).`, true);
+      }
+    }
+    // Geräte: nur die überwachten prüfen (Ping parallel; ohne Ping bzw. ohne Adresse: Stand in der FRITZ!Box-Liste)
+    const list = monCands().filter(monWatched);
+    const res = await Promise.all(list.map(async c => (c.ip && !pingBroken ? await pingMs(c.ip) : c.home ? 0 : null)));
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      const r = monStep(monT.get(c.id), res[i], now);
+      monT.set(c.id, r.t);
+      const wl = isMesh(c.n) ? !mon.wlan : false; // Mesh-Würfel zählen zum WLAN
+      if (wl) {
+        continue;
+      }
+      if (r.change === 'down') {
+        await monTell(c.id, `${c.n} nicht erreichbar`, `📡 ${c.n} ist im Heimnetz nicht erreichbar (3× geprüft, seit ${clock(r.t.since ?? now)}).${netOk ? ' Internet läuft.' : ''}`);
+      } else if (r.change === 'up' && r.was) {
+        await monTell(c.id, `${c.n} wieder da`, `✅ ${c.n} ist wieder erreichbar (war ${monDur(now - r.was)} weg).`, true);
+      }
+    }
+    if (now - monSaved > 10 * 60e3) {
+      saveMon();
+    }
+    if (monWatchers.size) {
+      for (const [u, till] of monWatchers) {
+        if (till < now) {
+          monWatchers.delete(u);
+        } else {
+          await t.send(u, rid(), seal({t: 'ha-mon', v: monView()}), false).catch(() => null);
+        }
+      }
+    }
+  };
+  const monAsked = new Set<string>(); // nur fürs Protokoll: wer die Überwachung schon einmal abgefragt hat
+  const monWatchers = new Map<string, number>(); // wer die Seite offen hat (bekommt jede Minute den neuen Stand, 5 Min. lang)
+  const monView = (): MonView => {
+    const now = Date.now();
+    const start = now - 864e5;
+    let hb = '';
+    for (let b = 0; b < 48; b++) {
+      const bin = mon.net.filter(c => c[0] >= start + b * 18e5 && c[0] < start + (b + 1) * 18e5);
+      hb += !bin.length ? '2' : bin.some(c => !c[1]) ? '1' : '0';
+    }
+    const outs: number[][] = [];
+    for (let i = 0; i < mon.net.length; i++) {
+      if (mon.net[i][1]) {
+        continue;
+      }
+      const last = outs[outs.length - 1];
+      if (last && i > 0 && !mon.net[i - 1][1]) {
+        last[1] = mon.net[i][0];
+      } else {
+        outs.push([mon.net[i][0], mon.net[i][0]]);
+      }
+    }
+    const inet = lastState?.items.find(x => x.k === 'inet');
+    const tr = (id: string) => monT.get(id);
+    return {
+      v: mon.v, at: monAt, inet: mon.inet, wlan: mon.wlan, loud: mon.loud,
+      net: {st: monNet?.st ?? 'unk', ...(monNet?.st !== 'down' && inet?.since ? {since: inet.since} : monNet?.since ? {since: monNet.since} : {}), ...(inet?.dmax ? {dn: inet.dmax} : {}), ...(inet?.umax ? {up: inet.umax} : {}), hb, outs: outs.slice(-20)},
+      bands: monBands().map(b => ({n: b.n, on: b.on})),
+      devs: monCands()
+        .map(c => {
+          const w = monWatched(c);
+          const s = tr(c.id);
+          return {
+            id: c.id, n: c.n, ...(c.ip ? {ip: c.ip} : {}), w, ...(isMesh(c.n) ? {g: 'wlan' as const} : {}),
+            st: w && s ? s.st : 'unk', ...(w && s?.ms !== undefined ? {ms: Math.round(s.ms)} : {}), ...(w && s?.since ? {since: s.since} : {}), ...(w && s?.f ? {f: s.f} : {}),
+          };
+        })
+        .sort((a, b) => Number(b.w) - Number(a.w) || a.n.localeCompare(b.n))
+        .slice(0, 150),
+    };
+  };
+  const monApply = (s: MonSet, by: string) => {
+    if (s.inet !== undefined) {
+      mon.inet = s.inet;
+    }
+    if (s.wlan !== undefined) {
+      mon.wlan = s.wlan;
+    }
+    if (s.loud !== undefined) {
+      mon.loud = s.loud;
+    }
+    if (s.w) {
+      const known = new Set(monCands().map(c => c.id));
+      mon.w = s.w.filter(id => known.has(id));
+      for (const id of [...monT.keys()]) {
+        if (id.startsWith('device_tracker.') && !mon.w.includes(id)) {
+          monT.delete(id);
+        }
+      }
+    }
+    mon.v++;
+    saveMon();
+    log(`Überwachung geändert von ${by}.`);
+  };
+  setTimeout(() => {
+    monCheck().catch(e => log('Überwachung:', e?.message || e));
+    setInterval(() => monCheck().catch(e => log('Überwachung:', e?.message || e)), MON_EVERY_MS);
+  }, 30000); // erst prüfen, wenn Home Assistant + Geräteliste geladen sind
   const presence = new Map<string, string[]>(); // wer welche Handys oben unter „Zu Hause“ sehen will (kommt mit ha-req)
   const peopleItems = (to: string): HaItem[] =>
     (presence.get(lc(to)) ?? [])
@@ -907,7 +1133,13 @@ async function main() {
         favCache.set(it.id, {at: Date.now(), src: it.src, fav});
         it.fav = fav;
       } catch (e: any) {
-        log('Sender von', it.id, 'nicht lesbar:', e?.message || e);
+        // z. B. Bluetooth: dort gibt es keine Senderliste. Fehler auch merken (10 min bzw. bis Quellenwechsel),
+        // alte Liste behalten und nur einmal je Quelle ins Protokoll schreiben – sonst alle paar Sekunden (20.12.)
+        if (!c || c.src !== it.src) {
+          log('Sender von', it.id, 'nicht lesbar:', e?.message || e);
+        }
+        favCache.set(it.id, {at: Date.now(), src: it.src, fav: c?.fav ?? []});
+        it.fav = c?.fav ?? [];
       }
     }
   };
@@ -1172,6 +1404,9 @@ async function main() {
     if (data?.new_state && raw.size) {
       raw.set(entity, data.new_state); // Rohstand aktuell halten (Zeitgeber prüfen ihn später)
     }
+    if (warnIds.has(entity)) {
+      soonWarnings();
+    }
     onPihole(entity, data?.old_state?.state, data?.new_state?.state);
     const ns = data?.new_state;
     const ol = data?.old_state;
@@ -1199,7 +1434,9 @@ async function main() {
         const text = `🌐 Internet war weg: ${min} ${min === 1 ? 'Minute' : 'Minuten'} (${clock(downSince)}–${clock(Date.now())}). Jetzt wieder verbunden.`;
         downSince = 0;
         // nach dem Ausfall kurz warten, bis auch der Weg zum thalixcrypt-Server wieder steht
-        setTimeout(() => notifyRule('net', text), 20000);
+        if (!mon.inet) {
+          setTimeout(() => notifyRule('net', text), 20000); // mit Überwachung intern meldet die das (14.12.)
+        }
       }
     }
     const watched = [...presence.values()].some(l => l.includes(entity));
@@ -1220,7 +1457,7 @@ async function main() {
   };
   // ---------- Meldungen nach den Regeln (03.11.): normale Meldung = Nachricht; Notfall = lauter Weckruf + Karte in der App,
   // alle 2 Min. wiederholt (höchstens 5×), bis jemand „Ich kümmere mich“ oder „Fehlalarm“ tippt
-  type Active = {id: string; k: RuleKind; n: string; text: string; at: number; to: string[]; r: number; timer: ReturnType<typeof setInterval> | null; done?: {by: string; how: 'me' | 'false'; off?: boolean; keep?: boolean}};
+  type Active = {id: string; k: RuleKind; lv: Level; n: string; text: string; at: number; to: string[]; r: number; timer: ReturnType<typeof setInterval> | null; done?: {by: string; how: 'me' | 'false'; off?: boolean; keep?: boolean}};
   const active = new Map<string, Active>();
   const ruleOf = (k: RuleKind) => rules.rules.find(x => x.k === k);
   // für welche Vorfälle es passende Geräte gibt (App zeigt die anderen grau „noch kein Gerät“)
@@ -1247,15 +1484,22 @@ async function main() {
     if (plat.has('pi_hole') || plat.has('fritz')) {
       has.push('pihole');
     }
-    return {v: rules.v, rules: rules.rules, people: PEOPLE, admin: ADMIN, has};
+    if (plat.has('dwd_weather_warnings')) {
+      has.push('weather');
+    }
+    if (plat.has('nina')) {
+      has.push('disaster');
+    }
+    return {v: rules.v, rules: rules.rules, people: PEOPLE, admin: ADMIN, has, ac: alarmCfg()};
   };
   // ---------- Meldungen-Liste (19.11.)
   const notesFor = (u: string): HomeNote[] =>
     notes.list.filter(x => x.to.includes(u)).slice(-40).map(({to: _to, ...x}) => x);
-  const sendNotes = async (u: string) => {
-    await t.send(u, rid(), seal({t: 'ha-notes', l: notesFor(u)}), false).catch(() => null);
+  // push = leiser Weckruf mit festem Text (Wetter-/Katastrophenwarnung, 06.12.) – der Inhalt steht nur Ende-zu-Ende in der Liste
+  const sendNotes = async (u: string, push: false | 'wx' | 'kat' = false) => {
+    await t.send(u, rid(), seal({t: 'ha-notes', l: notesFor(u)}), push).catch(() => null);
   };
-  const putNote = async (x: HomeNote, to: string[]) => {
+  const putNote = async (x: HomeNote, to: string[], push: false | 'wx' | 'kat' = false) => {
     const old = notes.list.findIndex(y => y.id === x.id);
     if (old >= 0) {
       notes.list[old] = {...notes.list[old], ...x};
@@ -1266,7 +1510,7 @@ async function main() {
     saveNotes();
     for (const u of old >= 0 ? notes.list.find(y => y.id === x.id)!.to : to) {
       if (notes.cap.includes(u)) {
-        await sendNotes(u); // Liste aktualisieren – ohne Ton
+        await sendNotes(u, push); // Liste aktualisieren – ohne Ton
       }
     }
   };
@@ -1281,31 +1525,45 @@ async function main() {
     }
   };
   // d = zweite Zeile in der Meldungen-Liste (nur Hinweise; ohne d steht der ganze Text als Überschrift)
-  const notifyRule = async (k: RuleKind, text: string, title = text, d?: string) => {
+  // lvSet/wx (06.12.): amtliche Warnungen – Wetter leiser Hinweis mit Weckruf ohne Ton; NINA seit 19.12. immer Gefahr (2)
+  // nid = feste Kennung (Warnungen): wird dieselbe Warnung erneut gemeldet (z. B. nach Datenverlust), ersetzt sie den alten Eintrag
+  const notifyRule = async (k: RuleKind, text: string, title = text, d?: string, lvSet?: Level, wx?: HomeWarn, nid?: string) => {
     const r = ruleOf(k);
     const to = (r?.u ?? []).filter(u => ALLOWED.has(u) && contacts.has(u));
     if (!r || !to.length) {
       log(`Meldung (${k}) an niemanden – keine Person eingetragen bzw. Kontakt noch nicht angenommen.`);
       return;
     }
-    const lv = RULE_LEVEL[k];
+    const lv = lvSet ?? RULE_LEVEL[k];
+    if (lv === 3 && wx) {
+      // Warnung: in die Liste + leiser Weckruf (fester Text, ohne Inhalt); ältere Apps bekommen den Text als Nachricht
+      await putNote({id: nid ?? rid().slice(0, 16), k, lv: 3, n: title.slice(0, 120), ...(d ? {d} : {}), at: Date.now(), wx}, to, k === 'weather' ? 'wx' : 'kat');
+      for (const u of to.filter(u => !notes.cap.includes(u))) {
+        await send(u, text).catch(() => null);
+      }
+      return;
+    }
     if (lv === 3) {
       await hint(k, to, text, d ? title : text, d);
       return;
     }
     // Stufe 1 (Einbruch) = laut wie SOS, alle 2 Min. wiederholt; Stufe 2 (Wasser, Rauch) = normaler Ton, alle 10 Min. (max. 3×)
-    const a: Active = {id: rid().slice(0, 16), k, n: title.slice(0, 80), text, at: Date.now(), to, r: 0, timer: null};
+    const a: Active = {id: nid ?? rid().slice(0, 16), k, lv, n: title.slice(0, 80), text, at: Date.now(), to, r: 0, timer: null};
     active.set(a.id, a);
     log(`NOTFALL Stufe ${lv} (${k}, ${a.id}): ${title} → ${to.join(', ')}`);
     fire('thalixcrypt_notfall', {kind: k, title: a.n, text, level: lv}); // z. B. für eine Sirene in Home Assistant
-    await putNote({id: a.id, k, lv, n: a.n, d: text.slice(0, 200), at: a.at}, to);
+    await putNote({id: a.id, k, lv, n: a.n, d: text.slice(0, 200), at: a.at, ...(wx ? {wx} : {})}, to);
     const once = async () => {
       for (const u of a.to) {
         const head = lv === 2 ? (a.r ? `⚠️ Erinnerung ${a.r}: ` : '⚠️ ') : a.r ? `🚨 NOTFALL (Erinnerung ${a.r}): ` : '🚨 NOTFALL: ';
-        await send(u, head + text + (a.r ? '\nNoch kümmert sich niemand.' : ''), {hal: {id: a.id, n: a.n, at: a.at, ...(a.k === 'alarm' ? {k: 'alarm'} : {}), ...(lv === 2 ? {lv: 2} : {}), to: a.to, ...(a.r ? {r: a.r} : {})}}, lv === 1 ? 'alarm' : true).catch(() => null);
+        await send(u, head + text + (a.r ? '\nNoch kümmert sich niemand.' : ''), {hal: {id: a.id, n: a.n, at: a.at, ...(a.k === 'alarm' ? {k: 'alarm'} : a.k === 'disaster' ? {k: 'warn'} : a.k === 'mon' ? {k: 'mon'} : {}), ...(lv === 2 ? {lv: 2} : {}), to: a.to, ...(a.r ? {r: a.r} : {})}}, lv === 1 ? 'alarm' : true).catch(() => null);
       }
     };
     await once();
+    if (k === 'disaster' && wx?.c !== 4) {
+      setTimeout(() => active.delete(a.id), 24 * 3600e3);
+      return a.id; // amtliche Warnung: einmal mit Ton, Erinnerungen nur bei der höchsten Stufe
+    }
     a.timer = setInterval(() => {
       if (a.done || a.r >= (lv === 1 ? 5 : 3)) {
         if (a.timer) {
@@ -1318,6 +1576,7 @@ async function main() {
     }, (lv === 1 ? 2 : 10) * 60e3);
     // nach einem Tag vergessen
     setTimeout(() => active.delete(a.id), 24 * 3600e3);
+    return a.id;
   };
   // off = durch Ausschalten der Alarmanlage erledigt („Alarm deaktiviert“), sonst bleibt sie scharf („Alarm pausiert“, User 18.11.)
   const resolve = async (id: string, by: string, how: 'me' | 'false', off = false) => {
@@ -1327,7 +1586,7 @@ async function main() {
     }
     // Sicherheitsprüfung 19.11. (User: „alles wie vorgeschlagen“): „Nur Meldungen“ darf sich kümmern, aber die Sirene
     // nicht ausschalten und keinen Fehlalarm melden – das kann nur die Familie
-    // 1.21.2 (Fable-Prüfung 03.12.): gilt auch für Wasser/Rauch – vorher konnte „Nur Meldungen“ dort Fehlalarm melden und den
+    // 1.21.2 (Sicherheitsprüfung 03.12.): gilt auch für Wasser/Rauch – vorher konnte „Nur Meldungen“ dort Fehlalarm melden und den
     // Notfall für alle beenden
     const keep = !off && !canControl(by);
     if (keep && how === 'false') {
@@ -1353,9 +1612,9 @@ async function main() {
         ? `⏸ Alarm pausiert – ${how === 'me' ? `${by} kümmert sich` : `Fehlalarm laut ${by}`}: ${a.n}. Die Alarmanlage bleibt scharf.`
         : how === 'me' ? `✅ ${by} kümmert sich: ${a.n}` : `✅ Fehlalarm laut ${by}: ${a.n}`;
     for (const u of a.to) {
-      await send(u, text, {hal: {id: a.id, n: a.n, at: a.at, ...(a.k === 'alarm' ? {k: 'alarm'} : {}), ...(RULE_LEVEL[a.k] === 2 ? {lv: 2} : {}), done: a.done}}, u !== by).catch(() => null);
+      await send(u, text, {hal: {id: a.id, n: a.n, at: a.at, ...(a.k === 'alarm' ? {k: 'alarm'} : a.k === 'disaster' ? {k: 'warn'} : a.k === 'mon' ? {k: 'mon'} : {}), ...(a.lv === 2 ? {lv: 2} : {}), done: a.done}}, u !== by).catch(() => null);
     }
-    await putNote({id: a.id, k: a.k, lv: RULE_LEVEL[a.k], n: a.n, at: a.at, done: a.done}, a.to);
+    await putNote({id: a.id, k: a.k, lv: a.lv, n: a.n, at: a.at, done: a.done}, a.to);
   };
   // Sirene über die Radios im Haus: läuft bis „kümmert sich“/Fehlalarm/Ausschalten (max. 30 Min.)
   let sirenOn = false;
@@ -1367,17 +1626,110 @@ async function main() {
     }
     sirenOn = on;
   };
-  // Alarmanlage (Nachtmodus: Türen + Fenster, Bewegungsmelder zählen nicht – man ist ja zu Hause)
-  const setArm = async (on: boolean, by: string) => {
-    if (rules.arm.on === on) {
+  // Alarmanlage: „Nacht“ = Türen + Fenster (man ist zu Hause); „Abwesend“ (19.12., Entwurf docs/entwuerfe/alarm-modi.png) =
+  // zusätzlich Bewegungsmelder + Zeit zum Rausgehen; Türen aus entryIds geben Zeit zum Ausschalten beim Heimkommen (beide Modi)
+  const alarmCfg = (): AlarmCfg => {
+    if (rules.ac) {
+      return rules.ac;
+    }
+    const doors = [...raw.values()].filter(x => String(x.entity_id).startsWith('binary_sensor.') && ['door', 'garage_door'].includes(x.attributes?.device_class));
+    return {...ALARM_CFG_DEFAULT, entryIds: doors.filter(x => ENTRY_NAME.test(String(x.attributes?.friendly_name || ''))).map(x => x.entity_id)};
+  };
+  let exitTimer: ReturnType<typeof setTimeout> | null = null;
+  let entryTimer: ReturnType<typeof setTimeout> | null = null;
+  let entryMsg: {id: string; n: string; at: number; till: number; to: string[]} | null = null;
+  const pushArm = async () => {
+    for (const u of [...watchers.entries()].filter(([, until]) => until > Date.now()).map(([u]) => u)) {
+      await sendState(u);
+    }
+  };
+  const armedNow = () => {
+    // Zeit zum Rausgehen ist um → scharf (Beep wie beim sofortigen Einschalten)
+    exitTimer = null;
+    if (!rules.arm.on || !rules.arm.exitTill) {
       return;
     }
-    rules.arm = {on, at: Date.now(), by};
+    delete rules.arm.exitTill;
     saveRules();
-    log(`Alarmanlage ${on ? 'eingeschaltet' : 'ausgeschaltet'} von ${by}.`);
-    fire('thalixcrypt_alarm', {armed: on, by});
+    log('Alarmanlage jetzt scharf (Zeit zum Rausgehen vorbei).');
+    sound?.play('ein');
+    pushArm();
+  };
+  const trigger = (n: string, motion = false) => {
+    // läuft schon ein Einbruch-Alarm, um den sich noch niemand kümmert: kein zweiter (Bewegungsmelder melden ständig)
+    const running = [...active.values()].some(a => a.k === 'alarm' && !a.done && Date.now() - a.at < 30 * 60e3);
+    if (running) {
+      log(`Weiterer Auslöser während des Alarms: ${motion ? 'Bewegung ' : ''}${n}`);
+      return;
+    }
+    siren(true);
+    const now = clock(Date.now());
+    if (motion) {
+      notifyRule('alarm', `Alarmanlage ausgelöst – Bewegung: ${n} (${now}).`, `Bewegung: ${n}`);
+    } else {
+      notifyRule('alarm', `Alarmanlage ausgelöst – ${n} geöffnet (${now}).`, `${n} geöffnet`);
+    }
+  };
+  // Eingangstür geöffnet: noch kein Alarm – alle in der Regel „Alarmanlage“ sehen den Countdown, die Radios piepen schnell
+  const startEntry = async (id: string, n: string, secs: number) => {
+    const till = Date.now() + secs * 1000;
+    rules.arm.entry = {id, n: n.slice(0, 60), till};
+    saveRules();
+    log(`Eingangstür ${n} geöffnet – ${secs} s Zeit zum Ausschalten.`);
+    sound?.play('tickfast');
+    entryTimer = setTimeout(endEntry, secs * 1000);
+    const to = (ruleOf('alarm')?.u ?? []).filter(u => ALLOWED.has(u) && contacts.has(u));
+    entryMsg = {id: rid().slice(0, 16), n: `${n} geöffnet`, at: Date.now(), till, to};
+    for (const u of to) {
+      await send(u, `⚠️ ${n} geöffnet – Alarm in ${secs} Sekunden. Jetzt die Alarmanlage ausschalten!`, {hal: {id: entryMsg.id, n: entryMsg.n, at: entryMsg.at, k: 'entry', till, lv: 2, to}}, true).catch(() => null);
+    }
+    pushArm();
+  };
+  const endEntry = () => {
+    entryTimer = null;
+    const e = rules.arm.entry;
+    if (!rules.arm.on || !e) {
+      return;
+    }
+    delete rules.arm.entry;
+    saveRules();
+    log(`Niemand hat ausgeschaltet – Alarm (${e.n}).`);
+    entryMsg = null;
+    trigger(e.n);
+    pushArm();
+  };
+  const setArm = async (on: boolean, by: string, m: ArmMode = 'night') => {
+    if (rules.arm.on === on && (!on || (rules.arm.m ?? 'night') === m)) {
+      return;
+    }
+    const wasEntry = entryMsg;
+    if (exitTimer) {
+      clearTimeout(exitTimer);
+      exitTimer = null;
+    }
+    if (entryTimer) {
+      clearTimeout(entryTimer);
+      entryTimer = null;
+    }
+    entryMsg = null;
+    const cfg = alarmCfg();
+    const exitTill = on && m === 'away' && cfg.exit > 0 ? Date.now() + cfg.exit * 1000 : 0;
+    rules.arm = {on, at: Date.now(), by, ...(on ? {m} : {}), ...(exitTill ? {exitTill} : {})};
+    saveRules();
+    log(`Alarmanlage ${on ? `eingeschaltet (${m === 'away' ? 'Abwesend' : 'Nacht'}${exitTill ? `, ${cfg.exit} s zum Rausgehen` : ''})` : 'ausgeschaltet'} von ${by}.`);
+    fire('thalixcrypt_alarm', {armed: on, by, mode: on ? m : undefined});
     siren(false);
-    sound?.play(on ? 'ein' : 'aus'); // Beep über die Radios im Haus (User 18.11.)
+    if (exitTill) {
+      sound?.play('tick'); // piept, bis die Zeit um ist (armedNow spielt dann den Beep)
+      exitTimer = setTimeout(armedNow, cfg.exit * 1000);
+    } else {
+      sound?.play(on ? 'ein' : 'aus'); // Beep über die Radios im Haus (User 18.11.)
+    }
+    if (wasEntry && !on) {
+      for (const u of wasEntry.to) {
+        await send(u, `🔓 Alarmanlage ausgeschaltet von ${by}: ${wasEntry.n}`, {hal: {id: wasEntry.id, n: wasEntry.n, at: wasEntry.at, k: 'entry', till: wasEntry.till, lv: 2, done: {by, how: 'me', off: true}}}, false).catch(() => null);
+      }
+    }
     if (!on) {
       for (const a of active.values()) {
         if (a.k === 'alarm' && !a.done) {
@@ -1385,9 +1737,117 @@ async function main() {
         }
       }
     }
-    const others = [...contacts].filter(u => ALLOWED.has(u) && u !== by);
-    if (others.length) {
-      await hint('arm', others, on ? `🔒 Alarmanlage eingeschaltet von ${by}.` : `🔓 Alarmanlage ausgeschaltet von ${by}.`, on ? 'Alarmanlage eingeschaltet' : 'Alarmanlage ausgeschaltet', `von ${by}`);
+    // Liste: alle (auch wer selbst geschaltet hat – User 10.12.: „Meldung fehlt“); Chat-Text nur an die anderen
+    const all = [...contacts].filter(u => ALLOWED.has(u));
+    if (all.length) {
+      const text = on ? `🔒 Alarmanlage eingeschaltet von ${by}.` : `🔓 Alarmanlage ausgeschaltet von ${by}.`;
+      await putNote({id: rid().slice(0, 16), k: 'arm', lv: 3, n: on ? 'Alarmanlage eingeschaltet' : 'Alarmanlage ausgeschaltet', d: `von ${by}`, at: Date.now()}, all);
+      for (const u of all.filter(u => u !== by && !notes.cap.includes(u))) {
+        await send(u, text).catch(() => null);
+      }
+    }
+  };
+  // Neustart des Add-ons während einer laufenden Zeit (Rausgehen/Heimkommen): weiterzählen
+  if (rules.arm.on && rules.arm.exitTill) {
+    exitTimer = setTimeout(armedNow, Math.max(1000, rules.arm.exitTill - Date.now()));
+  }
+  if (rules.arm.on && rules.arm.entry) {
+    entryTimer = setTimeout(endEntry, Math.max(5000, rules.arm.entry.till - Date.now()));
+  }
+  // ---------- Amtliche Warnungen (06.12., User: Entwurf docs/entwuerfe/zuhause-wetterwarnung.png „genau so umsetzen“)
+  // Wetter: Home-Assistant-Anbindung „DWD Wetterwarnungen“ (Sensor „aktuelle Warnstufe“ mit warning_<n>_*-Werten).
+  // Katastrophen: Anbindung „NINA“ (je Warnung ein binary_sensor mit headline/severity/…); Wetter-Meldungen in NINA
+  // (Absender Wetterdienst) überspringen, die kommen schon vom DWD. Jede Warnung wird genau einmal gemeldet (state.warnTold).
+  const warnIds = new Set<string>();
+  const ts = (x: unknown) => {
+    const n = typeof x === 'string' || typeof x === 'number' ? new Date(x).getTime() : NaN;
+    return isFinite(n) && n > 0 ? n : undefined;
+  };
+  const dayTime = (ms: number) => new Intl.DateTimeFormat('de-DE', {timeZone: tz, weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}).format(new Date(ms));
+  const nice = (x: string) => x.toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (_m, a, b) => a + b.toUpperCase());
+  const span = (w: HomeWarn) => (w.from && w.till ? `${dayTime(w.from)} – ${dayTime(w.till)}` : w.till ? `bis ${dayTime(w.till)}` : '');
+  const checkWarnings = async () => {
+    if (!reg.at) {
+      await loadReg();
+    }
+    const ents = reg.e.filter(e => (e.platform === 'dwd_weather_warnings' || e.platform === 'nina') && !e.disabled_by);
+    warnIds.clear();
+    ents.forEach(e => warnIds.add(e.entity_id));
+    if (!ents.length) {
+      return;
+    }
+    const states = raw.size ? null : new Map<string, any>((await haCall({type: 'get_states'})).map((x: any) => [x.entity_id, x]));
+    const get = (id: string) => (states ?? raw).get(id);
+    const told = new Set(state.warnTold ?? []);
+    const fresh: {key: string; k: 'weather' | 'disaster'; n: string; wx: HomeWarn; lv: Level; wk?: string}[] = [];
+    for (const e of ents) {
+      const st = get(e.entity_id);
+      const a = st?.attributes ?? {};
+      if (e.platform === 'dwd_weather_warnings') {
+        // nur „aktuelle Warnstufe“, nicht die Vorabinformation
+        if (/advance|vorab/i.test(`${e.translation_key ?? ''} ${e.entity_id}`) || typeof a.warning_count !== 'number') {
+          continue;
+        }
+        for (let i = 1; i <= Math.min(a.warning_count, 10); i++) {
+          const name = String(a[`warning_${i}_name`] ?? '');
+          const wk = wxKindOf(name);
+          const from = ts(a[`warning_${i}_start`]);
+          const till = ts(a[`warning_${i}_end`]);
+          if (!name || !wk || (till && till < Date.now())) {
+            continue;
+          }
+          const tx = [a[`warning_${i}_description`], a[`warning_${i}_instruction`]].filter(x => typeof x === 'string' && x).join('\n\n');
+          const c = Number(a[`warning_${i}_level`]);
+          fresh.push({key: `dwd:${name}@${from ?? ''}`, k: 'weather', wk, lv: 3, n: nice(name), wx: {...(from ? {from} : {}), ...(till ? {till} : {}), ...(c >= 1 && c <= 4 ? {c} : {}), ...(tx ? {tx: tx.slice(0, 1200)} : {}), src: 'Deutscher Wetterdienst'}});
+        }
+      } else if (st?.state === 'on' && e.entity_id.startsWith('binary_sensor.')) {
+        // ab HA 2026.11 stehen Überschrift/Text nicht mehr am binary_sensor, sondern nur noch über die Aktion nina.get_details
+        if (!a.headline) {
+          try {
+            const r = await haCall({type: 'call_service', domain: 'nina', service: 'get_details', target: {entity_id: e.entity_id}, return_response: true});
+            Object.assign(a, r?.response?.[e.entity_id] ?? {});
+          } catch (err) {
+            log(`NINA-Einzelheiten nicht lesbar (${e.entity_id}): ${(err as Error).message}`);
+          }
+          if (!a.headline) {
+            continue;
+          }
+        }
+        const sender = String(a.sender ?? '');
+        if (/wetterdienst|\bdwd\b/i.test(sender)) {
+          continue;
+        }
+        // 19.12. (User: Gelbmeldung „Ausfall Trinkwasserversorgung“ kam nur leise): jede NINA-Warnung = Gefahr (orange Karte, Ton)
+        const sev = String(a.severity ?? '').toLowerCase();
+        const c = ({minor: 1, moderate: 2, severe: 3, extreme: 4} as Record<string, number>)[sev];
+        const from = ts(a.start) ?? ts(a.sent);
+        const till = ts(a.expires);
+        const tx = [a.description, a.recommended_actions].filter(x => typeof x === 'string' && x).join('\n\n').replace(/<[^>]+>/g, '');
+        fresh.push({key: `nina:${a.id ?? a.headline}`, k: 'disaster', lv: 2, n: String(a.headline).slice(0, 120), wx: {...(from ? {from} : {}), ...(till ? {till} : {}), ...(c ? {c} : {}), ...(tx ? {tx: tx.slice(0, 1200)} : {}), ...(sender ? {src: sender.slice(0, 80)} : {})}});
+      }
+    }
+    for (const f of fresh.filter(x => !told.has(x.key))) {
+      told.add(f.key);
+      if (f.k === 'weather' && !(ruleOf('weather')?.w ?? WX_DEFAULT).includes(f.wk as any)) {
+        log(`Wetterwarnung „${f.n}“ (${f.wk}) – Art ist ausgeschaltet.`);
+        continue;
+      }
+      const when = span(f.wx);
+      const icon = f.k === 'weather' ? WX_INFO[f.wk as keyof typeof WX_INFO].icon : '📢';
+      const title = f.k === 'weather' ? `Wetterwarnung: ${f.n}` : f.n;
+      log(`${f.k === 'weather' ? 'Wetterwarnung' : 'Katastrophenwarnung'}${f.lv === 2 ? ' (mit Ton)' : ''}: ${f.n} ${when}`);
+      await notifyRule(f.k, `${icon} ${title}${when ? ` (${when})` : ''}${f.wx.tx ? `\n${f.wx.tx.slice(0, 400)}` : ''}`, title, when || undefined, f.lv, f.wx, 'w' + createHash('sha256').update(f.key).digest('base64url').slice(0, 15));
+    }
+    state.warnTold = [...told].slice(-200);
+    writeJson('state.json', state);
+  };
+  let warnTimer: ReturnType<typeof setTimeout> | null = null;
+  const soonWarnings = () => {
+    if (!warnTimer) {
+      warnTimer = setTimeout(() => {
+        warnTimer = null;
+        checkWarnings().catch(e => log('Warnungen:', e?.message || e));
+      }, 5000);
     }
   };
   const winTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -1399,9 +1859,15 @@ async function main() {
     if (dc === 'door' || dc === 'garage_door' || dc === 'window') {
       // 1.17.0 (User 18.11.: Notfall „Kellertür geöffnet“ um 22:29 bei ausgeschalteter Anlage): Türen/Fenster lösen NUR bei
       // scharfer Alarmanlage aus – die frühere Regel „Tür nachts geöffnet“ (22–6 Uhr, unabhängig von der Anlage) ist abgeschaltet
-      if (opened && rules.arm.on) {
-        siren(true);
-        notifyRule('alarm', `Alarmanlage ausgelöst – ${n} geöffnet (${now}).`, `${n} geöffnet`);
+      const ar = rules.arm;
+      if (opened && ar.on && !ar.exitTill) {
+        const cfg = alarmCfg();
+        const isEntry = !!cfg.set && dc !== 'window' && cfg.entry > 0 && cfg.entryIds.includes(id); // erst nach dem ersten Speichern
+        if (isEntry && !ar.entry) {
+          startEntry(id, n, cfg.entry);
+        } else if (!(isEntry && ar.entry)) {
+          trigger(n); // andere Türen/Fenster lösen sofort aus – auch während die Eingangstür-Zeit läuft
+        }
       }
       if (dc === 'window' && opened) {
         const min = ruleOf('window_open')?.min ?? 15;
@@ -1414,6 +1880,12 @@ async function main() {
       } else if (to === 'off') {
         clearTimeout(winTimers.get(id));
         winTimers.delete(id);
+      }
+    } else if (opened && MOTION.includes(dc)) {
+      // Bewegungsmelder zählen nur bei „Abwesend“ – nicht während man rausgeht oder gerade heimkommt (Eingangstür-Zeit)
+      const ar = rules.arm;
+      if (ar.on && ar.m === 'away' && !ar.exitTill && !ar.entry && !alarmCfg().motionOff.includes(id)) {
+        trigger(n, true);
       }
     } else if (opened && dc === 'moisture') {
       notifyRule('water', `Wasser erkannt – ${n} (${now}).`, `Wasser: ${n}`);
@@ -1555,7 +2027,7 @@ async function main() {
         // Ausschalten beendet auch einen laufenden Einbruch-Alarm (setArm → resolve).
         const d = m.event.data || {};
         const by = String(d.by || 'Knopf').slice(0, 40);
-        await setArm(typeof d.on === 'boolean' ? d.on : !rules.arm?.on, by);
+        await setArm(typeof d.on === 'boolean' ? d.on : !rules.arm?.on, by, d.mode === 'away' ? 'away' : 'night');
         for (const u of [...watchers.entries()].filter(([, until]) => until > Date.now()).map(([u]) => u)) {
           await sendState(u);
         }
@@ -1674,6 +2146,11 @@ async function main() {
   }
   connectHa();
   sound?.start();
+  if (HA_MODE) {
+    // Amtliche Warnungen (06.12.): kurz nach dem Start, dann alle 5 Minuten (Änderungen der Sensoren lösen es sofort aus)
+    setTimeout(soonWarnings, 30e3);
+    setInterval(soonWarnings, 5 * 60e3);
+  }
 
   // ---------- Nachrichten abholen
   let rev: number | null = null;
@@ -1704,6 +2181,20 @@ async function main() {
           if (HA_MODE && env.e2e && !ALLOWED.has(from) && fam.gone.includes(from) && c?.t?.startsWith('ha-') && Date.now() - (goneTold.get(from) ?? 0) > 3600e3) {
             goneTold.set(from, Date.now()); // Nachhol-Weg: wer entfernt wurde und noch fragt, erfährt es erneut
             await t.send(env.from, rid(), seal({t: 'ha-gone'}), false).catch(() => null);
+          }
+          if (full && (c?.t === 'ha-mon-req' || c?.t === 'ha-mon-set')) { // Überwachung intern (14.12.) nur für die Familie
+            if (c.t === 'ha-mon-set') {
+              monApply(c.s, from);
+            }
+            if (!raw.size) {
+              await snapshot().catch(() => null);
+            }
+            monWatchers.set(env.from, Date.now() + 5 * 60e3);
+            if (!monAsked.has(from)) {
+              monAsked.add(from);
+              log(`Überwachung: Stand an ${from} (${monView().devs.filter(d => d.w).length} Geräte überwacht).`);
+            }
+            await t.send(env.from, rid(), seal({t: 'ha-mon', v: monView()}), false).catch(() => null);
           }
           if (ok && c?.t === 'ha-say-req') {
             if (full) {
@@ -1833,6 +2324,9 @@ async function main() {
             }
             if (c.t === 'ha-rules-set') {
               rules.rules = applyChange(rules.rules, validRules(c.rules, PEOPLE, ADMIN), from, ADMIN);
+              if (c.ac && from === ADMIN) {
+                rules.ac = {...validAlarmCfg(c.ac), set: 1}; // Alarmanlage-Einstellungen nur vom Verwalter (19.12.)
+              }
               rules.v++;
               saveRules();
               log(`Benachrichtigungen geändert von ${from}.`);
@@ -1862,7 +2356,7 @@ async function main() {
             await resolve(c.id, from, c.how);
           }
           if (full && c?.t === 'ha-arm') {
-            await setArm(c.on, from);
+            await setArm(c.on, from, c.m === 'away' ? 'away' : 'night');
             for (const u of new Set([from, ...[...watchers.entries()].filter(([, until]) => until > Date.now()).map(([u]) => u)])) {
               await sendState(u);
             }

@@ -137,7 +137,7 @@ function parse(b: Buffer) {
   const qd = b.readUInt16BE(4);
   const rr = b.readUInt16BE(6) + b.readUInt16BE(8) + b.readUInt16BE(10);
   let off = 12;
-  // 1.21.2 (Fable-Prüfung 03.12.): kaputte Antwort eines Geräts im Heimnetz ließ readUInt16BE werfen – außerhalb jedes try →
+  // 1.21.2 (Sicherheitsprüfung 03.12.): kaputte Antwort eines Geräts im Heimnetz ließ readUInt16BE werfen – außerhalb jedes try →
   // Add-on beendet, Zuhause stumm. Jetzt: was bis dahin lesbar war, zählt; der Rest wird verworfen.
   try {
     for (let i = 0; i < qd; i++) {

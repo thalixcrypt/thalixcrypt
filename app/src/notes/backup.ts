@@ -13,7 +13,7 @@ import type {Note, PwEntry} from './model';
 declare const TextEncoder: {new (): {encode(s: string): Uint8Array}};
 declare const TextDecoder: {new (): {decode(b: Uint8Array): string}};
 
-// 0.140 (Fable-Prüfung 03.12.): die Datei liegt außerhalb des Handys (Downloads, Cloud) → offline angreifbar. Darum mehr Runden
+// 0.140 (Sicherheitsprüfung 03.12.): die Datei liegt außerhalb des Handys (Downloads, Cloud) → offline angreifbar. Darum mehr Runden
 // und längeres Passwort für NEUE Sicherungen; alte Dateien tragen ihre Rundenzahl selbst und bleiben lesbar.
 const ITER = 600000;
 const AAD = 'thalixcrypt-backup-v1';

@@ -12,7 +12,7 @@ assert.deepEqual(get(def, 'net').u, ['anna'], 'Technik nur an den Verwalter');
 assert.equal(get(def, 'door_night').from, 1320);
 // Säubern: Fremde raus, fehlende Arten ergänzt, Zahlen begrenzt
 const v = validRules([{k: 'alarm', u: ['ANNA', 'fremd'], e: false}, {k: 'window_open', u: [], e: false, min: 9999}, {k: 'bogus', u: people}], people, 'anna');
-assert.equal(v.length, 8, 'jede Art genau einmal');
+assert.equal(v.length, 11, 'jede Art genau einmal');
 assert.deepEqual(get(v, 'alarm').u, ['anna']);
 assert.equal(get(v, 'alarm').e, true, 'Stufe 1 bleibt Notfall (Meldestufen 19.11.)');
 assert.equal(get(v, 'window_open').min, 15, 'unsinnige Minuten → Standard');
@@ -30,7 +30,7 @@ assert.equal(inWindow(12 * 60, 1320, 360), false);
 assert.equal(inWindow(6 * 60, 1320, 360), false, 'bis 06:00 = 06:00 nicht mehr');
 assert.equal(inWindow(10 * 60, 9 * 60, 17 * 60), true);
 // App-Seite
-assert.equal(validRulesView({people: ['A'], admin: 'A', rules: []}).rules.length, 8);
+assert.equal(validRulesView({people: ['A'], admin: 'A', rules: []}).rules.length, 11);
 assert.equal(validRulesView(null), null);
 assert.deepEqual(validHomeAlarm({id: 'x', n: 'Haustür geöffnet', at: 5, r: 2, done: {by: 'Orb', how: 'me'}}), {id: 'x', n: 'Haustür geöffnet', at: 5, r: 2, done: {by: 'Orb', how: 'me'}});
 // Fenster/Batterie/Pi-hole nie als Notfall (User 19.11.)
@@ -47,3 +47,23 @@ console.log('haRules: ok');
   assert.deepEqual(validHomeAlarm({id: 'x', n: 'Wasser', at: 5, lv: 2, to: ['ANNA']}), {id: 'x', n: 'Wasser', at: 5, lv: 2, to: ['anna']});
 }
 console.log('haRules ok');
+// Amtliche Warnungen (06.12.)
+{
+  const {wxKindOf, validHomeNotes, WX_DEFAULT} = await import('../src/home/haRules.ts');
+  assert.equal(wxKindOf('GLÄTTE'), 'ice');
+  assert.equal(wxKindOf('GLATTEIS'), 'ice');
+  assert.equal(wxKindOf('LEICHTER SCHNEEFALL'), 'snow');
+  assert.equal(wxKindOf('STRENGER FROST'), 'frost');
+  assert.equal(wxKindOf('STURMBÖEN'), 'wind');
+  assert.equal(wxKindOf('SCHWERES GEWITTER mit ORKANBÖEN'), 'storm', 'Gewitter vor Sturm');
+  assert.equal(wxKindOf('STARKE HITZE'), 'heat');
+  assert.equal(wxKindOf('NEBEL'), null);
+  const w = validRules([{k: 'weather', u: ['anna'], w: ['heat', 'quatsch', 'snow']}], people, 'anna').find(r => r.k === 'weather');
+  assert.deepEqual(w.w, ['snow', 'heat'], 'unbekannte Arten fallen weg, Reihenfolge fest');
+  assert.deepEqual(validRules([], people, 'anna').find(r => r.k === 'weather').w, WX_DEFAULT);
+  assert.equal(validRules([{k: 'disaster', u: ['anna'], e: true}], people, 'anna').find(r => r.k === 'disaster').e, false, 'Warnungen nie als Notfall-Regel');
+  const [n] = validHomeNotes([{id: 'w', k: 'weather', lv: 3, n: 'Wetterwarnung: Glätte', at: 5, wx: {from: 1, till: 2, c: 9, tx: 'x', src: 'DWD', bad: 1}}]);
+  assert.deepEqual(n.wx, {from: 1, till: 2, tx: 'x', src: 'DWD'}, 'Stufe außerhalb 0–4 fällt weg');
+  assert.deepEqual(validHomeAlarm({id: 'x', n: 'Großbrand', at: 5, lv: 2, k: 'warn'}), {id: 'x', n: 'Großbrand', at: 5, k: 'warn', lv: 2});
+}
+console.log('Warnungen ok');

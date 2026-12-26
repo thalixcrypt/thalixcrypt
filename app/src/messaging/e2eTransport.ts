@@ -98,7 +98,7 @@ export function e2eTransport(inner: Transport, token: string, me: string, hooks:
     if (now - (lastRekey.get(k) ?? 0) < 20000) {
       return;
     }
-    // 0.140 (Fable-Prüfung 03.12.): zusätzlich höchstens 20 pro Kontakt und Tag – kaputte Umschläge (z. B. vom Server
+    // 0.140 (Sicherheitsprüfung 03.12.): zusätzlich höchstens 20 pro Kontakt und Tag – kaputte Umschläge (z. B. vom Server
     // eingespielt) sollen nicht beliebig oft eine Neugründung erzwingen
     const day = rekeyDay.get(lc(peer));
     if (day && now - day.since < 86400000 && day.n >= 20) {

@@ -5,6 +5,7 @@ import {View, Text, Pressable, StyleSheet, ScrollView, Linking} from 'react-nati
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '../navigation/types';
+import ThemeBg from '../components/ThemeBg';
 import {colors} from '../theme/colors';
 import {ChevronLeftIcon} from '../components/icons';
 import legal from '../legal/rechtliches.json';
@@ -23,6 +24,7 @@ export default function LegalScreen({navigation, route}: Props) {
 
   return (
     <View style={[styles.container, {paddingTop: insets.top + 6}]}>
+      <ThemeBg />
       <View style={styles.top}>
         <Pressable onPress={() => navigation.goBack()} hitSlop={12} style={styles.back} accessibilityLabel={t('Zurück')}>
           <ChevronLeftIcon size={26} color={colors.textPrimary} />
