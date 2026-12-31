@@ -56,10 +56,10 @@ async function step(name, fn) {
     await newUser('Ben_S');
     await newUser('Bot_S');
     await newUser('Probe_S');
-    await step('users = alle außer Test-Konten, humans ohne Bots', async () => {
+    await step('users = alle außer Test-Konten, humans ohne Bots/Zuhause, Aufteilung zählt jedes Konto einmal', async () => {
       const r = await api('GET', '/api/stats/users');
       assert.equal(r.status, 200);
-      assert.deepEqual(r.body, {users: 3, humans: 2});
+      assert.deepEqual(r.body, {users: 3, humans: 2, all: 4, test: 1, home: 0, bot: 1});
     });
     console.log(`Nutzer-Zähler: ${ok} Prüfungen bestanden`);
   } finally {

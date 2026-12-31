@@ -63,14 +63,15 @@ const TEXTS = {
   call: 'Eingehender Anruf', // 0.9.0 – eigener Kanal mit Klingelton, verfällt nach 45 s
   sos: '🆘 NOTFALL – ein Kontakt braucht Hilfe. Bitte öffne thalixcrypt.', // 0.26.0 (26.10.): Notruf, ohne Name/Ort
   alarm: '🚨 NOTFALL Zuhause – bitte öffne thalixcrypt.', // 0.30.0 (03.11.): Alarmanlage, Wasser, Rauch, Tür nachts
+  trap: '🚨 WARNUNG – bitte öffne thalixcrypt.', // 0.40.6 (27.12.): lauter Weckruf (nur Melde-Konto)
   // 0.38.7 (User 06.12.): amtliche Warnungen für das Zuhause – immer leise, ohne Inhalt (Einzelheiten nur Ende-zu-Ende in der App)
   wx: '🌨️ Wetterwarnung für dein Zuhause',
   kat: '📢 Amtliche Warnung für dein Zuhause',
 };
 // 0.14.0: Handys mit englischer App bekommen die Hinweise auf Englisch
-const TEXTS_EN = {msg: 'New message', req: 'New contact request', call: 'Incoming call', sos: '🆘 EMERGENCY – a contact needs help. Please open thalixcrypt.', alarm: '🚨 EMERGENCY at home – please open thalixcrypt.', wx: '🌨️ Weather warning for your home', kat: '📢 Official warning for your home'};
+const TEXTS_EN = {msg: 'New message', req: 'New contact request', call: 'Incoming call', sos: '🆘 EMERGENCY – a contact needs help. Please open thalixcrypt.', alarm: '🚨 EMERGENCY at home – please open thalixcrypt.', trap: '🚨 WARNING – please open thalixcrypt.', wx: '🌨️ Weather warning for your home', kat: '📢 Official warning for your home'};
 // 0.28.0: Ukrainisch (App 0.101)
-const TEXTS_UK = {msg: 'Нове повідомлення', req: 'Новий запит на контакт', call: 'Вхідний дзвінок', sos: '🆘 ЕКСТРЕНА СИТУАЦІЯ – контакту потрібна допомога. Відкрий thalixcrypt.', alarm: '🚨 ТРИВОГА вдома – відкрий thalixcrypt.', wx: '🌨️ Попередження про погоду для твого дому', kat: '📢 Офіційне попередження для твого дому'};
+const TEXTS_UK = {msg: 'Нове повідомлення', req: 'Новий запит на контакт', call: 'Вхідний дзвінок', sos: '🆘 ЕКСТРЕНА СИТУАЦІЯ – контакту потрібна допомога. Відкрий thalixcrypt.', alarm: '🚨 ТРИВОГА вдома – відкрий thalixcrypt.', trap: '🚨 ПОПЕРЕДЖЕННЯ – відкрий thalixcrypt.', wx: '🌨️ Попередження про погоду для твого дому', kat: '📢 Офіційне попередження для твого дому'};
 
 // Schickt den Weckruf an ein Handy. Ergebnis: 'ok' | 'gone' (Adresse ungültig → löschen) | 'error'
 // badge (0.27.0): Zahl am App-Symbol – iPhone aps.badge, Android notification_count (Samsung & Co. zeigen sie am Symbol)
@@ -79,7 +80,7 @@ const TEXTS_UK = {msg: 'Нове повідомлення', req: 'Новий з�
 // Alarm im Haus“): normaler Nachrichten-Kanal (kurzer Hinweiston, oben eingeblendet), iPhone zusätzlich „zeitkritisch“
 // (kommt auch bei Fokus/Nicht stören durch, sofern erlaubt) – KEIN lauter Anruf-Kanal
 async function sendOne(fcmToken, kind, text, lang, badge, quiet = false, prominent = false) {
-  const urgent = kind === 'call' || kind === 'sos' || kind === 'alarm';
+  const urgent = kind === 'call' || kind === 'sos' || kind === 'alarm' || kind === 'trap';
   const res = await fetch(`https://fcm.googleapis.com/v1/projects/${key.project_id}/messages:send`, {
     method: 'POST',
     headers: {'Content-Type': 'application/json', Authorization: `Bearer ${await accessToken()}`},

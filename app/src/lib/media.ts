@@ -44,7 +44,7 @@ type Native = {
 const native = (): Native | undefined => (Platform.OS === 'android' || Platform.OS === 'ios' ? (NativeModules.Media as Native | undefined) : undefined); // iPhone seit 19.10.
 
 export const MAX_FILE_BYTES = 4_400_000; // bis hier wie bisher (ältere Apps können es öffnen)
-export const BIG_FILE_BYTES = 500 * 1024 * 1024; // große Dateien (0.56; 0.124: 500 statt 100 MB)
+export const BIG_FILE_BYTES = 1024 * 1024 * 1024; // große Dateien (0.56; 0.124: 500 statt 100 MB; 20.12.: 1 GB)
 export const AUTO_DOWNLOAD_BYTES = 20 * 1024 * 1024; // größere erst nach Antippen laden (mobile Daten)
 
 export async function micAllowed(): Promise<boolean> {
@@ -190,7 +190,7 @@ export function sizeOf(bytes: number): string {
 
 export const MEDIA_TEXTS = {
   get toolarge() {
-    return t('Die Datei ist zu groß – höchstens 500 MB.');
+    return t('Die Datei ist zu groß – höchstens 1 GB.');
   },
   get unavailable() {
     return t('Das geht auf diesem Gerät gerade nicht.');

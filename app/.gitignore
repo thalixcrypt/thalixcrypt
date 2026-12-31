@@ -78,3 +78,7 @@ yarn-error.log
 android/app/google-services.json
 ios/cipher/GoogleService-Info.plist
 android/keystore.properties
+
+# 22.12.2026: Baureste liegen per Wegweiser auf der SSD „Werkzeuge“
+ios/build
+android/app/build

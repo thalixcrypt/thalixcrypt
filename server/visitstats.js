@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // © 2026 thalixcrypt
 'use strict';
-// Herkunft der Webseiten-Besuche (Server 0.39.0, 12.12.2026, gleich wie bei 80smusic.de/flipper-zero.de).
+// Herkunft der Webseiten-Besuche (Server 0.39.0, 12.12.2026, gleich wie auf anderen eigenen Seiten).
 // Gespeichert werden nur Zählerstände pro Tag in data/visitstats.json: von welcher Website der Besuch kam (nur der
 // Domainname), auf welcher Seite er gelandet ist, Browser-Sprache und Handy/Tablet/Computer. Keine IP-Adressen, keine
 // vollständigen Adressen der vorherigen Seite, nichts, das einen einzelnen Besucher wiedererkennt. 400 Tage.
 // Gezählt wird nur der erste Besuch am Tag (entscheidet server.js). Auswertung = page(), nur über Caddy
 // (geheime Adresse + Passwort, Caddy schickt CIPHER_STATS_TOKEN mit).
 // 18.12.: Programme (Suchmaschinen, KI-Sammler, ferngesteuerte Browser …) zählen NICHT als Besucher, sondern getrennt
-// unter d.bot {Art: Aufrufe} – jeder Aufruf einzeln, ohne Wiedererkennung (botOf, gleiche Liste in 80smusic/counter.js).
+// unter d.bot {Art: Aufrufe} – jeder Aufruf einzeln, ohne Wiedererkennung (botOf, gleiche Liste auf anderen eigenen Seiten).
 const fs = require('node:fs');
 
 const KEEP_DAYS = 400;
@@ -108,6 +108,7 @@ const BOTS = [
   [/Baiduspider/i, 'Baidu'],
   [/DuckDuckBot|DuckAssistBot/i, 'DuckDuckGo'],
   [/Applebot/i, 'Apple'],
+  [/meta-webindexer|meta-externalfetcher|meta-externalads|FacebookBot/i, 'Meta (Facebook)'],
   [/GPTBot|ChatGPT-User|OAI-SearchBot|ClaudeBot|Claude-User|Claude-SearchBot|anthropic-ai|PerplexityBot|Perplexity-User|CCBot|Bytespider|Amazonbot|meta-externalagent|cohere-ai|Diffbot|YouBot|MistralAI/i, 'KI-Sammler'],
   [/AhrefsBot|SemrushBot|MJ12bot|DotBot|rogerbot|BLEXBot|SEOkicks|serpstatbot|DataForSeoBot|Barkrowler|SeznamBot|PetalBot|Screaming Frog/i, 'SEO-Werkzeuge'],
   [/facebookexternalhit|facebookcatalog|Twitterbot|LinkedInBot|WhatsApp|TelegramBot|Slackbot|Discordbot|Pinterestbot|redditbot|SkypeUriPreview|Iframely|Embedly/i, 'Link-Vorschau'],

@@ -37,7 +37,7 @@ async function step(name, fn) {
 (async () => {
   const srv = spawn(process.execPath, ['server.js'], {
     cwd: path.join(__dirname, '..'),
-    env: {...process.env, CIPHER_PORT: String(PORT), CIPHER_DATA_DIR: DIR, CIPHER_UPDATES_DIR: DIR, CIPHER_FIREBASE_KEY: '/gibt/es/nicht'},
+    env: {...process.env, CIPHER_PORT: String(PORT), CIPHER_DATA_DIR: DIR, CIPHER_SAVE_GAP: '0', CIPHER_UPDATES_DIR: DIR, CIPHER_FIREBASE_KEY: '/gibt/es/nicht'},
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise(r => srv.stdout.once('data', r));
@@ -56,7 +56,7 @@ async function step(name, fn) {
     await new Promise(r => setTimeout(r, 400));
     const srv2 = spawn(process.execPath, ['server.js'], {
       cwd: path.join(__dirname, '..'),
-      env: {...process.env, CIPHER_PORT: String(PORT), CIPHER_DATA_DIR: DIR, CIPHER_UPDATES_DIR: DIR, CIPHER_FIREBASE_KEY: '/gibt/es/nicht'},
+      env: {...process.env, CIPHER_PORT: String(PORT), CIPHER_DATA_DIR: DIR, CIPHER_SAVE_GAP: '0', CIPHER_UPDATES_DIR: DIR, CIPHER_FIREBASE_KEY: '/gibt/es/nicht'},
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     await new Promise(r => srv2.stdout.once('data', r));

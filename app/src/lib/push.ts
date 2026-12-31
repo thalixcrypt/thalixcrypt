@@ -90,8 +90,18 @@ export function useNotifCard(): 'ask' | 'off' | null {
     card,
   );
 }
-export function notifLater() {
-  laterUntil = Date.now() + 7 * 86400e3;
+// Stand ohne „Später“ – für „Deine ersten Schritte“ auf Zuhause (29.12.)
+export function useNotifState(): NotifState {
+  return useSyncExternalStore(
+    l => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => state,
+  );
+}
+export function notifLater(days = 7) { // 25.12.: mit verbundenem Zuhause „Morgen“ = 1 Tag
+  laterUntil = Date.now() + days * 86400e3;
   ui.set('notifLater', laterUntil);
   listeners.forEach(l => l());
 }
@@ -160,7 +170,9 @@ async function voipToken(): Promise<string> {
 let activeAsk: (() => Promise<void>) | null = null;
 export function enableNotif() {
   if (state === 'off') {
-    Linking.openSettings().catch(() => {});
+    // iPhone (23.12.): openSettings landete auf der Startseite der Einstellungen → ab iOS 16 direkt „Mitteilungen“ der App
+    const open = Platform.OS === 'ios' ? Linking.openURL('app-settings:notifications') : Promise.reject();
+    open.catch(() => Linking.openSettings()).catch(() => {});
   } else {
     activeAsk?.();
   }

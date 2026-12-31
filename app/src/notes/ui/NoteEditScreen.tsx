@@ -15,6 +15,7 @@ import {AreaShell} from './AreaShell';
 import {LIMITS, newId, merge3, trimDone, itemOrder} from '../model';
 import type {Note, NoteItem} from '../model';
 import {t} from '../../lib/i18n';
+import {doneShut, setDoneShut} from '../../lib/uiPrefs';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'NoteEdit'>;
 
@@ -29,6 +30,7 @@ export default function NoteEditScreen({route, navigation}: Props) {
   const [newItem, setNewItem] = useState('');
   const [shareOpen, setShareOpen] = useState(!!route.params.share);
   const [picked, setPicked] = useState<string[]>([]);
+  const [shut, setShut] = useState(() => doneShut(route.params.id)); // erledigte eingeklappt (24.12.)
   // Listen-Eintrag bearbeiten (User 08.11., Entwurf docs/entwuerfe/liste-bearbeiten.png): Tipp auf den Text → Eingabefeld
   const [editId, setEditId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
@@ -325,8 +327,24 @@ export default function NoteEditScreen({route, navigation}: Props) {
                 </Pressable>
               </View>
               {open.map(renderItem)}
-              {done.length > 0 && <Text style={styles.section}>{t('ERLEDIGT')} · {done.length}</Text>}
-              {done.map(renderItem)}
+              {done.length > 0 && (
+                // Erledigte ein-/ausklappen (24.12., User)
+                <Pressable
+                  style={({pressed}) => [styles.doneHead, pressed && {opacity: 0.6}]}
+                  onPress={() => {
+                    setDoneShut(route.params.id, !shut);
+                    setShut(!shut);
+                  }}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityState={{expanded: !shut}}>
+                  <Text style={[styles.section, styles.doneHeadText]}>
+                    {t('ERLEDIGT')} · {done.length}
+                  </Text>
+                  <Text style={styles.doneToggle}>{shut ? t('Anzeigen') + '  ▾' : t('Einklappen') + '  ▴'}</Text>
+                </Pressable>
+              )}
+              {!shut && done.map(renderItem)}
               <Text style={styles.hint}>{t('Kästchen antippen = abhaken · Text antippen = bearbeiten')}</Text>
             </>
           )}
@@ -406,6 +424,9 @@ const styles = StyleSheet.create({
     marginVertical: 10,
   },
   addInput: {flex: 1, color: colors.textPrimary, fontSize: 15, paddingVertical: 10, maxHeight: 120, textAlignVertical: 'center'},
+  doneHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14, marginBottom: 2, paddingVertical: 4},
+  doneHeadText: {marginTop: 0, marginBottom: 0},
+  doneToggle: {color: colors.listAccent, fontSize: 13, fontWeight: '700'},
   section: {color: colors.textSecondary, fontSize: 12, fontWeight: '700', letterSpacing: 1, marginTop: 14, marginBottom: 2},
   hint: {color: colors.textMuted, fontSize: 12, marginTop: 18},
   dim: {flex: 1, backgroundColor: 'rgba(0,0,0,0.6)'},

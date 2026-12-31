@@ -53,18 +53,33 @@ export type HaRule = {
   ids?: string[]; // door_night: welche Türen (leer = alle)
   min?: number; // window_open: nach wie vielen Minuten
   w?: WxKind[]; // weather: welche Arten gemeldet werden
+  snd?: boolean; // alarm/water/smoke (22.12.): false = NICHT über Radios/Sirenen im Haus (fehlt = an; Add-on ab 1.26.0)
 };
+// Meldungen, die zusätzlich im Haus laut werden können (Radios + Sirenen aus Home Assistant)
+export const HOUSE_SOUND: RuleKind[] = ['alarm', 'water', 'smoke'];
+// Probealarm (25.12., Entwurf docs/entwuerfe/alarm-im-haus.png): App → Bot ha-snd-test {k}, Bot spielt den Ton 3 Sek. leise über
+// Radios und Sirenen und antwortet ha-snd-res. Kein Nachhol-Weg nötig: kommt nichts zurück, zeigt die App „keine Antwort“ und man
+// tippt erneut (einmaliger Knopfdruck, nichts Gespeichertes geht verloren).
+export type SndRes = {k: RuleKind; ok: string[]; no: string[]; busy?: true; deny?: true};
+export function validSndRes(x: any): SndRes | null {
+  if (!x || typeof x !== 'object' || !HOUSE_SOUND.includes(x.k)) {
+    return null;
+  }
+  const names = (a: unknown) => (Array.isArray(a) ? a.filter((n): n is string => typeof n === 'string').slice(0, 20).map(n => n.slice(0, 40)) : []);
+  return {k: x.k, ok: names(x.ok), no: names(x.no), ...(x.busy === true ? {busy: true as const} : {}), ...(x.deny === true ? {deny: true as const} : {})};
+}
 // Was die App vom Bot bekommt
 export type HaRulesView = {v: number; rules: HaRule[]; people: string[]; admin: string; has?: RuleKind[]; ac?: AlarmCfg}; // ac = Einstellungen der Alarmanlage (Add-on ab 1.24.0) // has = für diese Vorfälle gibt es passende Geräte
 // Alarmanlage des Add-ons (Nachtmodus: Türen + Fenster, keine Bewegungsmelder)
 // 19.12. (User: Entwurf docs/entwuerfe/alarm-modi.png „passt so“): m = Modus – 'night' wie bisher, 'away' = auch Bewegungsmelder;
 // exitTill = Zeit zum Rausgehen läuft bis dahin (Sensoren zählen noch nicht); entry = Eingangstür offen, Alarm erst bei till
-export type ArmMode = 'night' | 'away';
+export type ArmMode = 'night' | 'away' | 'home'; // home (24.12.) nur bei Alarmo – unsere eigene Anlage kennt Nacht/Abwesend
 export type HaArm = {on: boolean; at: number; by: string; m?: ArmMode; exitTill?: number; entry?: {id: string; n: string; till: number}};
 // Einstellungen der Alarmanlage (nur Verwalter, mit den Regeln gespeichert): Zeiten in Sekunden (0 = aus),
 // entryIds = Türen mit Zeit zum Ausschalten (alle anderen lösen sofort aus), motionOff = Bewegungsmelder, die bei „Abwesend“ NICHT zählen
 // set = vom Verwalter gespeichert; erst dann gilt die Zeit zum Ausschalten (vorher löst jede Tür sofort aus wie bis 1.23 – ältere Apps merken nichts)
-export type AlarmCfg = {exit: number; entry: number; entryIds: string[]; motionOff: string[]; set?: 1};
+// off = Türen/Fenster, die gar nicht zählen (24.12., z. B. Gartenhaus) – keine Alarmanlage, keine „Fenster offen“-Meldung
+export type AlarmCfg = {exit: number; entry: number; entryIds: string[]; motionOff: string[]; off?: string[]; set?: 1};
 export const EXIT_OPTS = [30, 60, 120, 0];
 export const ENTRY_OPTS = [15, 30, 60, 0];
 export const ALARM_CFG_DEFAULT: AlarmCfg = {exit: 60, entry: 30, entryIds: [], motionOff: []};
@@ -78,6 +93,7 @@ export function validAlarmCfg(x: any): AlarmCfg {
     entry: ENTRY_OPTS.includes(x.entry) ? x.entry : ALARM_CFG_DEFAULT.entry,
     entryIds: ids(x.entryIds),
     motionOff: ids(x.motionOff),
+    ...(Array.isArray(x.off) && x.off.length ? {off: ids(x.off)} : {}),
     ...(x.set === 1 ? {set: 1 as const} : {}),
   };
 }
@@ -87,7 +103,7 @@ export const ENTRY_NAME = /eingang|haust(ü|ue)r|wohnungst(ü|ue)r|front ?door|e
 // k 'alarm' = Einbruch bei scharfer Alarmanlage; done.off = durch Ausschalten der Anlage erledigt (User 18.11.: „Alarm deaktiviert“/„Alarm pausiert“)
 // lv 2 = Gefahr (Wasser, Rauch): orange Karte statt Vollbild, normaler Ton (19.11.); to = an wen der Notfall ging (für „Auch an: …“)
 // k 'entry' (19.12.): Eingangstür bei „Abwesend“ geöffnet – bis till Zeit zum Ausschalten (ältere Apps zeigen die orange Karte)
-export type HomeAlarm = {id: string; n: string; at: number; r?: number; k?: 'alarm' | 'warn' | 'mon' | 'entry'; till?: number; lv?: 2; to?: string[]; done?: {by: string; how: 'me' | 'false'; off?: boolean; keep?: boolean}};
+export type HomeAlarm = {id: string; n: string; at: number; r?: number; k?: 'alarm' | 'warn' | 'mon' | 'entry' | 'upd'; till?: number; lv?: 2; hs?: 1; to?: string[]; done?: {by: string; how: 'me' | 'false'; off?: boolean; keep?: boolean}};
 // Meldestufen (User 17.11./19.11., Entwurf docs/entwuerfe/zuhause-meldestufen.png): 1 = Einbruch-Alarm (Vollbild, laut, auch bei
 // stumm), 2 = Gefahr im Haus (orange Karte, normaler Ton), 3 = Hinweis (kein Ton, nur Zahl an der Glocke auf der Zuhause-Seite)
 export type Level = 1 | 2 | 3;
@@ -106,7 +122,7 @@ export const RULE_INFO: Record<RuleKind, {icon: string; n: string; e: boolean}> 
   window_open: {icon: '🪟', n: 'Fenster lange offen', e: false},
   battery: {icon: '🔋', n: 'Batterie fast leer', e: false},
   net: {icon: '🌐', n: 'Internet weg', e: false},
-  pihole: {icon: '🛡️', n: 'Pi-hole · Updates', e: false},
+  pihole: {icon: '⬆️', n: 'Updates · Home Assistant, Pi-hole', e: false}, // 21.12.: auch Updates aus dem Bereich „Home Assistant“
   weather: {icon: '🌨️', n: 'Wetterwarnung', e: false},
   disaster: {icon: '📢', n: 'Katastrophenwarnung', e: false},
   mon: {icon: '📡', n: 'Überwachung intern', e: false}, // Geräte/WLAN/Internet weg (14.12.); Stufe stellt man in der Überwachung ein
@@ -148,6 +164,7 @@ export function validRules(x: unknown, people: string[], admin: string): HaRule[
       ...(d.k === 'door_night' ? {from: minOk(r.from) ? r.from : d.from, till: minOk(r.till) ? r.till : d.till, ids: Array.isArray(r.ids) ? r.ids.filter((s: unknown) => typeof s === 'string').slice(0, 30).map((s: string) => s.slice(0, 100)) : []} : {}),
       ...(d.k === 'window_open' ? {min: typeof r.min === 'number' && r.min >= 1 && r.min <= 240 ? Math.round(r.min) : d.min} : {}),
       ...(d.k === 'weather' ? {w: Array.isArray(r.w) ? WX_ORDER.filter(w => r.w.includes(w)) : d.w} : {}),
+      ...(HOUSE_SOUND.includes(d.k) && r.snd === false ? {snd: false} : {}),
     };
   });
 }
@@ -193,8 +210,9 @@ export function validHomeAlarm(x: any): HomeAlarm | undefined {
   return {
     id: x.id.slice(0, 40), n: x.n.slice(0, 80), at: x.at,
     ...(typeof x.r === 'number' && x.r > 0 && x.r < 20 ? {r: Math.round(x.r)} : {}),
-    ...(x.k === 'alarm' ? {k: 'alarm' as const} : x.k === 'warn' ? {k: 'warn' as const} : x.k === 'mon' ? {k: 'mon' as const} : x.k === 'entry' ? {k: 'entry' as const} : {}), // warn = amtliche Warnung (06.12.), mon = Überwachung intern (14.12.)
+    ...(x.k === 'alarm' ? {k: 'alarm' as const} : x.k === 'warn' ? {k: 'warn' as const} : x.k === 'mon' ? {k: 'mon' as const} : x.k === 'entry' ? {k: 'entry' as const} : x.k === 'upd' ? {k: 'upd' as const} : {}), // warn = amtliche Warnung (06.12.), mon = Überwachung intern (14.12.)
     ...(x.lv === 2 ? {lv: 2 as const} : {}),
+    ...(x.hs === 1 ? {hs: 1 as const} : {}), // 25.12.: Radios/Sirenen laufen im Haus (Anzeige auf der Karte)
     ...(typeof x.till === 'number' && x.till > 0 ? {till: x.till} : {}),
     ...(Array.isArray(x.to) ? {to: x.to.filter((u: unknown) => typeof u === 'string').slice(0, 25).map((u: string) => lc(u).slice(0, 30))} : {}),
     // by ohne Kleinschreibung: kann auch „Orb“ sein (Taster in HA), Usernamen kommen ohnehin klein

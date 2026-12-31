@@ -22,6 +22,13 @@ import FindFriendsCard from '../components/FindFriendsCard';
 import TermsChangedCard from '../components/TermsChangedCard';
 import NotifCard from '../components/NotifCard';
 import {useNotifCard} from '../lib/push';
+import {isSupport} from '../lib/support';
+import {createMMKV} from 'react-native-mmkv';
+
+// Einladen-Karte über der Liste (25.12., Entwurf docs/entwuerfe/neue-nutzer.png): seit 03.12. hat jedes neue Konto den
+// Support-Chat → die Karte für die leere Liste sah niemand mehr. Sie bleibt, bis ein Chat mit einem echten Menschen da ist.
+const ui = createMMKV({id: 'cipher.ui'});
+const botName = (n?: string) => !!n && (isSupport(n) || /(_zuhause|_home)$/i.test(n) || n.toLowerCase() === (currentHomeBot() || '').toLowerCase());
 import AuthLostCard from '../components/AuthLostCard';
 import {NinaInviteCard, NinaWarnCards} from '../components/NinaCards';
 import {startNina} from '../lib/nina';
@@ -42,6 +49,14 @@ export default function ChatsScreen({navigation}: Props) {
   const [laterNow, setLaterNow] = useState(false); // Erinnerung in dieser Sitzung weggeklickt
   const [inviteBusy, setInviteBusy] = useState(false);
   const [findNote, setFindNote] = useState('');
+  const [findLater, setFindLater] = useState(() => (ui.getNumber('findLater') ?? 0) > Date.now());
+  const listed = openChats.filter(inChatList);
+  const hasHuman = [...openChats, ...secretChats].some(c => c.isGroup || (c.partner && !botName(c.partner)));
+  const findTop = messenger.chatsLoaded && listed.length > 0 && !hasHuman && !findLater;
+  const hideFind = () => {
+    ui.set('findLater', Date.now() + 7 * 86400e3);
+    setFindLater(true);
+  };
 
   // Freunde finden (0.72): Karte in der leeren Chatliste
   const invite = async () => {
@@ -80,7 +95,7 @@ export default function ChatsScreen({navigation}: Props) {
     <>
     <ChatListLayout
       variant="open"
-      chats={openChats.filter(inChatList)}
+      chats={listed}
       emptyText={t('Noch keine Chats. Tipp unten auf + und schreib jemanden über den Username an – oder lade Freunde per Link oder QR-Code ein.')}
       emptySlot={
         <FindFriendsCard
@@ -109,6 +124,18 @@ export default function ChatsScreen({navigation}: Props) {
         <AuthLostCard onLoggedOut={() => navigation.reset({index: 0, routes: [{name: 'Onboarding'}]})} />
         <TermsChangedCard onRead={() => navigation.navigate('Legal', {kind: 'nutzung'})} />
         <NotifCard />
+        {findTop ? (
+          <FindFriendsCard
+            username={username}
+            busy={inviteBusy}
+            note={findNote}
+            onInvite={invite}
+            onUsername={() => navigation.navigate('NewChat', {focus: 'username'})}
+            onQr={qr}
+            onShareName={() => shareMyName(username)}
+            onClose={hideFind}
+          />
+        ) : null}
         <NinaWarnCards />
         {notifCard ? null : <NinaInviteCard onYes={() => navigation.navigate('Nina')} />}
         {messenger.sosActive ? (

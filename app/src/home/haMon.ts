@@ -12,7 +12,8 @@ export const MON_SLOW_MS = 500; // Antwort langsamer als das = „langsam“ (or
 
 export type MonSt = 'ok' | 'slow' | 'down' | 'unk'; // unk = noch nicht geprüft bzw. ohne Adresse
 // g 'wlan' = Funknetz-Teil (FRITZ!Box-WLAN oder Mesh-Würfel), sonst Gerät
-export type MonDev = {id: string; n: string; ip?: string; w: boolean; g?: 'wlan'; st: MonSt; ms?: number; since?: number; f?: number};
+// z = Funk-Gerät (Zigbee, 25.12.): keine Adresse, bat = Batterie %, seen = zuletzt gemeldet, t = letzter Messwert (Außenfühler)
+export type MonDev = {id: string; n: string; ip?: string; w: boolean; g?: 'wlan'; z?: 1; bat?: number; seen?: number; t?: number; st: MonSt; ms?: number; since?: number; f?: number};
 export type MonView = {
   v: number; // Fassung der Einstellungen
   at: number; // letzte Prüfung
@@ -56,6 +57,10 @@ export function validMonView(x: any): MonView | null {
       ...(typeof d.ip === 'string' && /^[0-9a-f.:]{3,45}$/i.test(d.ip) ? {ip: d.ip} : {}),
       w: d.w === true,
       ...(d.g === 'wlan' ? {g: 'wlan' as const} : {}),
+      ...(d.z === 1 ? {z: 1 as const} : {}),
+      ...(num(d.bat) !== undefined && d.bat >= 0 && d.bat <= 100 ? {bat: Math.round(d.bat)} : {}),
+      ...(num(d.seen) ? {seen: d.seen} : {}),
+      ...(num(d.t) !== undefined ? {t: d.t} : {}),
       st: st(d.st),
       ...(num(d.ms) !== undefined ? {ms: Math.round(d.ms)} : {}),
       ...(num(d.since) ? {since: d.since} : {}),
@@ -96,8 +101,8 @@ export function monStep(prev: MonTrack | undefined, ms: number | null, now: numb
 }
 
 // Welche Geräte ohne eigene Auswahl überwacht werden: alles, was im Haus immer an sein sollte
-export const MON_DEFAULT = /nova|pi-?hole|raspberry|raspi|kenwood|broadlink/i; // 1.23.1: „mesh“/„nas“ trafen Meshtastic + ausgeschaltetes NAS
-export const isMesh = (n: string) => /nova|deco|orbi|eero|repeater/i.test(n);
+export const MON_DEFAULT = /nova|tenda|pi-?hole|raspberry|raspi|kenwood|broadlink/i; // 1.23.1: „mesh“/„nas“ waren zu ungenau
+export const isMesh = (n: string) => /nova|tenda|deco|orbi|eero|repeater/i.test(n);
 
 // Dauer als kurzer Text (für Meldungen)
 export function monDur(ms: number): string {

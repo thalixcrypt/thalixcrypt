@@ -26,9 +26,14 @@ export const ORB_ICON = {
   search: 'M11 4.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 1 1 0-13z M16 16l5 5',
   alarm: 'M4 20h16 M6 20v-6a6 6 0 0 1 12 0v6 M12 3v2 M4.5 6.5l1.4 1.4 M19.5 6.5l-1.4 1.4',
   thermo: 'M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z',
+  cover: 'M4 3h16 M5 3v15 M19 3v15 M5 7h14 M5 11h14 M5 15h14 M12 18v3', // Rollladen (24.12.)
+  lock: 'M7 11V8a5 5 0 0 1 10 0v3 M5 11h14v10H5z M12 15v2', // Türschloss (24.12.)
   say: 'M3 10v4h3l7 4V6L6 10H3z M16.5 9a4 4 0 0 1 0 6 M19 6.5a7.5 7.5 0 0 1 0 11', // Durchsage (Megafon, 23.11.)
   tpl: 'M5 3h10l4 4v14H5z M15 3v4h4 M8 12h8 M8 16h5', // Vorlagen für Home Assistant (24.11.)
+  rules: 'M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18z M12 7v5l3.5 2', // Regeln: Zeitpläne + Tasten (24.12.)
   pulse: 'M2.5 12h4l2.5-6 3.5 12 2.5-8 2 4h4.5', // Überwachung intern (14.12.)
+  zigbee: 'M12 13a1.5 1.5 0 1 1 0 3 1.5 1.5 0 1 1 0-3z M8.5 11.5a5 5 0 0 1 7 0 M5.5 8.5a9 9 0 0 1 13 0 M12 16v5', // Funk-Gerät koppeln (23.12.)
+  ha: 'M3 11.5 12 3l9 8.5 M5.5 9.5V21h13V9.5 M12 11a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 1 1 0-3.2z M12 14.2V21 M12 18l-3-2.5 M12 16.5l3-2', // Home Assistant (21.12., Haus mit Knoten)
 };
 export type OrbIcon = keyof typeof ORB_ICON;
 

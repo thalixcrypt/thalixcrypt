@@ -67,3 +67,18 @@ console.log('haRules ok');
   assert.deepEqual(validHomeAlarm({id: 'x', n: 'Großbrand', at: 5, lv: 2, k: 'warn'}), {id: 'x', n: 'Großbrand', at: 5, k: 'warn', lv: 2});
 }
 console.log('Warnungen ok');
+
+// Alarm im Haus abschaltbar (22.12.)
+{
+  const {applyChange: ac} = await import('../src/home/haRules.ts');
+  const r = validRules([{k: 'smoke', u: ['anna'], snd: false}, {k: 'water', u: ['anna'], snd: true}, {k: 'net', u: ['anna'], snd: false}], people, 'anna');
+  assert.equal(r.find(x => x.k === 'smoke').snd, false, 'aus bleibt aus');
+  assert.equal(r.find(x => x.k === 'water').snd, undefined, 'an = Feld fehlt');
+  assert.equal(r.find(x => x.k === 'net').snd, undefined, 'nur Alarm/Wasser/Rauch');
+  assert.equal(validRules([], people, 'anna').find(x => x.k === 'alarm').snd, undefined, 'Standard an');
+  const other = people.find(p => p !== 'anna');
+  const old = validRules([], people, 'anna');
+  const changed = ac(old, validRules([{k: 'smoke', u: people, snd: false}], people, 'anna'), other, 'anna');
+  assert.equal(changed.find(x => x.k === 'smoke').snd, undefined, 'nur der Verwalter schaltet den Ton im Haus ab');
+}
+console.log('Alarm im Haus ok');

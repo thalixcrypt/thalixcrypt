@@ -25,6 +25,18 @@ export function setClipOfferOn(v: boolean) {
   uiStore.set('clipOffer', v);
 }
 
+// Einkaufsliste: erledigte Einträge eingeklappt (24.12., User) – pro Liste, nur auf diesem Handy
+export function doneShut(noteId: string): boolean {
+  return uiStore.getBoolean('doneShut:' + noteId) === true;
+}
+export function setDoneShut(noteId: string, v: boolean) {
+  if (v) {
+    uiStore.set('doneShut:' + noteId, true);
+  } else {
+    uiStore.remove('doneShut:' + noteId);
+  }
+}
+
 // Vorschau beim App-Wechsel verdecken (0.132): Standard aus, Geheimer Bereich ist unabhängig davon immer verdeckt
 export function coverAll(): boolean {
   return uiStore.getBoolean('coverAll') === true;

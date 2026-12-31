@@ -15,12 +15,13 @@ import path from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {neighbors} from './netscan';
 
-export type Sound = 'ein' | 'aus' | 'alarm' | 'tick' | 'tickfast'; // tick/tickfast = Countdown der Alarmanlage (19.12.), in Schleife
+export type Sound = 'ein' | 'aus' | 'alarm' | 'tick' | 'tickfast' | 'feuer' | 'wasser'; // tick/tickfast = Countdown der Alarmanlage (19.12.), in Schleife
+// feuer/wasser (22.12.): Rauch- bzw. Wasser-Alarm, in Schleife bis jemand reagiert – volle Lautstärke auch nachts (soll wecken)
 type Radio = {ip: string};
 type Log = (...a: unknown[]) => void;
 
-const VOLUME: Record<Sound, number> = {ein: 0.5, aus: 0.5, alarm: 0.75, tick: 0.45, tickfast: 0.55};
-const LOOP: Partial<Record<Sound, number>> = {alarm: 30 * 60e3, tick: 3 * 60e3, tickfast: 2 * 60e3}; // in Schleife bis Stopp, höchstens so lange // User 18.11.: Alarm 3/4, Beeps halbe Lautstärke
+const VOLUME: Record<Sound, number> = {ein: 0.5, aus: 0.5, alarm: 0.75, tick: 0.45, tickfast: 0.55, feuer: 1, wasser: 0.85};
+const LOOP: Partial<Record<Sound, number>> = {alarm: 30 * 60e3, tick: 3 * 60e3, tickfast: 2 * 60e3, feuer: 30 * 60e3, wasser: 30 * 60e3}; // in Schleife bis Stopp, höchstens so lange // User 18.11.: Alarm 3/4, Beeps halbe Lautstärke
 const PORT = 8796;
 const FRONTIER_OUI = ['305890', '002261'];
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -30,7 +31,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 export function radioSound(opts: {pin?: string; dir: string; log: Log; off?: () => string[]}) {
   const pin = encodeURIComponent(opts.pin || '1234');
   const files = new Map<string, Buffer>();
-  for (const s of ['ein', 'aus', 'alarm', 'gong', 'tick', 'tickfast']) {
+  for (const s of ['ein', 'aus', 'alarm', 'gong', 'tick', 'tickfast', 'feuer', 'wasser']) {
     try {
       files.set(s, fs.readFileSync(path.join(opts.dir, s + '.m4a')));
     } catch {}
@@ -98,7 +99,7 @@ export function radioSound(opts: {pin?: string; dir: string; log: Log; off?: () 
         done([...ips].sort().map(ip => ({ip})));
       }, 3500);
     });
-  // Manche Radios antworten nicht auf die SSDP-Suche (Radio Büro, 20.11.) → zusätzlich Nachbar-Liste nach Frontier-Kennung
+  // Manche Radios antworten nicht auf die SSDP-Suche (20.11.) → zusätzlich Nachbar-Liste nach Frontier-Kennung
   // (MAC beginnt mit 30:58:90 bzw. 00:22:61) durchsehen und per fsapi prüfen, ob es wirklich ein Radio mit dieser PIN ist
   const byArp = async (): Promise<Radio[]> => {
     const cand = (await neighbors().catch(() => [])).filter(n => FRONTIER_OUI.includes(n.mac.replace(/:/g, '').slice(0, 6).toLowerCase()));
@@ -237,7 +238,8 @@ export function radioSound(opts: {pin?: string; dir: string; log: Log; off?: () 
     return before;
   };
 
-  const playOn = async (r: Radio, sound: Sound, my: number) => {
+  // o = Probealarm (25.12.): nur ms lang, mit eigener (leiser) Lautstärke, ohne Schleife
+  const playOn = async (r: Radio, sound: Sound, my: number, o?: {ms: number; vol: number}): Promise<boolean> => {
     const me = myIp(r.ip);
     if (!me) {
       throw new Error('eigene Adresse unbekannt');
@@ -261,12 +263,12 @@ export function radioSound(opts: {pin?: string; dir: string; log: Log; off?: () 
         throw new Error(job === my ? 'Radio spielt nicht' : 'abgebrochen');
       }
       started = true;
-      await fsapi(r.ip, 'SET', 'sys.audio.volume', Math.round((steps - 1) * VOLUME[sound]));
+      await fsapi(r.ip, 'SET', 'sys.audio.volume', Math.round((steps - 1) * (o ? o.vol : VOLUME[sound])));
       await fsapi(r.ip, 'SET', 'sys.audio.mute', 0);
       // bis der Ton zu Ende ist oder ein neuer Ton/Stopp kommt. Sirene läuft immer wieder von vorn, bis jemand
       // reagiert (User 18.11.: „nach 3 Minuten hat der Einbrecher freie Bahn“), zur Sicherheit max. 30 Min. (Urlaub, Handys aus)
-      const loop = LOOP[sound];
-      const until = Date.now() + (loop ?? 10e3); // Beeps ~4 s inkl. 2 s Stille vorweg
+      const loop = o ? undefined : LOOP[sound];
+      const until = Date.now() + (o ? o.ms : loop ?? 10e3); // Beeps ~4 s inkl. 2 s Stille vorweg
       let tick = 0;
       while (job === my && Date.now() < until) {
         await sleep(1000);
@@ -282,8 +284,9 @@ export function radioSound(opts: {pin?: string; dir: string; log: Log; off?: () 
       }
     } finally {
       await restore(r, before, my);
-      opts.log(`Töne: ${sound} auf ${r.ip} ${started ? 'gespielt' : 'nicht gespielt'}, Radio zurückgesetzt.`);
+      opts.log(`Töne: ${sound}${o ? ' (Probe)' : ''} auf ${r.ip} ${started ? 'gespielt' : 'nicht gespielt'}, Radio zurückgesetzt.`);
     }
+    return started;
   };
 
   // ---------- Durchsage (23.11., User: „ich spreche eine Nachricht und diese spielt zuhause ab“)
@@ -387,7 +390,7 @@ export function radioSound(opts: {pin?: string; dir: string; log: Log; off?: () 
         cb.end('stop');
         return;
       }
-      await refresh(); // immer frisch suchen: Test 23.11. – Radio Küche war beim letzten Suchen stromlos und fehlte
+      await refresh(); // immer frisch suchen: ein Radio kann beim letzten Suchen stromlos gewesen sein
       const sel = radios.filter(r => !o.ids?.length || o.ids.includes(r.ip)).filter(r => myIp(r.ip));
       if (!sel.length || !files.has('gong')) {
         cb.end('err', sel.length ? 'Gong fehlt' : 'kein Radio erreichbar');
@@ -495,7 +498,29 @@ export function radioSound(opts: {pin?: string; dir: string; log: Log; off?: () 
     stop() {
       job++;
     },
+    // Probealarm (25.12.): Ton kurz und leise auf allen mitspielenden Radios; Antwort = Namen, wo er lief / nicht lief
+    async test(sound: Sound, ms: number, vol: number): Promise<{ok: string[]; no: string[]}> {
+      const list = await radioList().catch(() => []);
+      const name = (ip: string) => list.find(x => x.id === ip)?.n || 'Radio ' + ip.split('.').pop();
+      if (!files.size || !radios.length) {
+        return {ok: [], no: radios.map(r => name(r.ip))};
+      }
+      const my = ++job;
+      const prev = busy;
+      const res = {ok: [] as string[], no: [] as string[]};
+      const run = (async () => {
+        await prev;
+        await Promise.all(radios.map(r => playOn(r, sound, my, {ms, vol}).then(ok => res[ok ? 'ok' : 'no'].push(name(r.ip))).catch(e => {
+          res.no.push(name(r.ip));
+          opts.log(`Töne: Probe auf ${r.ip} ging nicht – ${e?.message || e}`);
+        })));
+      })();
+      busy = run;
+      await run;
+      return res;
+    },
     radioList,
+    count: () => radios.length, // mitspielende Radios (für die Zeile „laufen im Haus“ auf der Karte)
     rename,
     keysOf,
     ridOf: (ip: string) => rids.get(ip) || '',

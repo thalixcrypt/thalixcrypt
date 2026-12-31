@@ -166,6 +166,15 @@ export async function syncTopics() {
 }
 
 // ---------------------------------------------------------------- Warnungsliste
+const str = (x: unknown, max: number) => typeof x === 'string' && x.length <= max;
+function validNinaWarn(x: unknown): x is NinaWarn {
+  const w = x as NinaWarn;
+  return (
+    !!w && typeof w === 'object' && str(w.id, 200) && str(w.h, 400) && str(w.p, 40) && ['g', 'h', 'w'].includes(w.c) && str(w.sev, 40) && str(w.mt, 40) &&
+    Number.isFinite(w.sent) && Number.isFinite(w.exp) && Array.isArray(w.k) && w.k.length <= 500 && w.k.every(k => str(k, 12)) &&
+    (w.d === undefined || str(w.d, 4000)) && (w.i === undefined || str(w.i, 4000))
+  );
+}
 let warns: NinaWarn[] = [];
 let fetchedAt = 0;
 let loading = false;
@@ -181,9 +190,9 @@ export async function refreshNina(force = false) {
   loading = true;
   try {
     const res = await fetch(listUrl(), {headers: {Accept: 'application/json'}});
-    const body = (await res.json()) as {w?: NinaWarn[]};
+    const body = (await res.json()) as {w?: unknown[]};
     if (res.ok && Array.isArray(body.w)) {
-      warns = body.w;
+      warns = body.w.filter(validNinaWarn).slice(0, 300); // Prüfung 25.12.: kaputte Einträge ließen die Chatliste hängen
       fetchedAt = Date.now();
       emit();
     }

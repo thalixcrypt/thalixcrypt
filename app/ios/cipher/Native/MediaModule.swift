@@ -91,7 +91,7 @@ final class VideoLoader: NSObject, AVAssetResourceLoaderDelegate {
 @objc(Media)
 class MediaModule: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate, AVAudioPlayerDelegate {
   static let maxBytes = 4_400_000
-  static let bigMax = 500 * 1024 * 1024 // 0.124: 500 MB (vorher 100)
+  static let bigMax = 1024 * 1024 * 1024 // 0.124: 500 MB (vorher 100); 20.12.: 1 GB
   static let maxRecordSeconds: TimeInterval = 5 * 60
   private let io = DispatchQueue(label: "cipher.media")
   private var recorder: AVAudioRecorder?
@@ -107,6 +107,24 @@ class MediaModule: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDel
   private var loader: VideoLoader? // muss leben, solange der Player läuft
 
   @objc static func requiresMainQueueSetup() -> Bool { true }
+
+  // Prüfung 25.12.: beim Start unverschlüsselte Reste eines abgebrochenen Laufs (Absturz, Akku leer) wegräumen –
+  // Sprachaufnahmen, ausgewählte/umgewandelte Videos, entschlüsselte Videos zum Speichern
+  override init() {
+    super.init()
+    io.async {
+      let fm = FileManager.default
+      let dir = fm.temporaryDirectory
+      let old = Date().addingTimeInterval(-120)
+      let names = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+      for u in names where ["rec_", "recm_", "pick_", "vid_", "thalixcrypt_"].contains(where: { u.lastPathComponent.hasPrefix($0) }) {
+        let at = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        if at < old {
+          try? fm.removeItem(at: u)
+        }
+      }
+    }
+  }
 
   private func setProgress(_ name: String, _ v: Double?) {
     progressLock.lock()

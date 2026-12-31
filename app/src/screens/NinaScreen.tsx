@@ -9,6 +9,7 @@ import {colors} from '../theme/colors';
 import ScreenHeader from '../components/ScreenHeader';
 import ThemeBg from '../components/ThemeBg';
 import {t} from '../lib/i18n';
+import {isOwnServer} from '../lib/serverChoice';
 import {kreiseOfPlz, kreisName, NINA_MAX_PLACES, setNinaAsked, setNinaPrefs, useNinaPrefs, type NinaCat} from '../lib/nina';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Nina'>;
@@ -134,6 +135,9 @@ export default function NinaScreen({navigation}: Props) {
           <Text style={styles.hint}>
             {t('Deine Postleitzahl bleibt auf deinem Handy. Unser Server kennt deinen Ort nicht. Nur Google (Benachrichtigungsdienst) sieht den Landkreis.')}
           </Text>
+          {isOwnServer() ? (
+            <Text style={styles.hint}>{t('Du nutzt einen eigenen Server. Die Liste der Warnungen holt die App trotzdem bei thalixcrypt.de – sie ist für alle gleich, dabei geht nur die Anfrage selbst raus, nie dein Ort.')}</Text>
+          ) : null}
           <Text style={styles.small}>{t('Warnungen: NINA, Bundesamt für Bevölkerungsschutz. Postleitzahlen: GeoNames (CC BY 4.0).')}</Text>
 
           <Pressable onPress={() => navigation.goBack()} style={({pressed}) => [styles.done, pressed && styles.pressed]}>

@@ -12,7 +12,7 @@ configuration:
     description: Off = nobody can create a new account (the first account and the Home add-on always work). Turn off once your whole family has an account.
   certfile:
     name: Own certificate (advanced)
-    description: Leave empty – the add-on creates its own certificate, which the app trusts via QR code. Only if you already have a valid certificate (e.g. Let's Encrypt in /ssl): file name, e.g. fullchain.pem.
+    description: "Leave empty – the add-on creates its own certificate, which the app trusts via QR code. Only if you already have a valid certificate (e.g. Let's Encrypt in /ssl): file name, e.g. fullchain.pem."
   keyfile:
     name: Certificate key (advanced)
     description: Belongs to your own certificate, e.g. privkey.pem.

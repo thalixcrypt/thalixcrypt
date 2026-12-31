@@ -57,6 +57,7 @@ const zlib = require('node:zlib');
 const {spawn} = require('node:child_process');
 const {promisify} = require('node:util');
 const push = require('./push');
+const signupNote = require('./signupnote'); // Meldung „Neues Konto“ an den Betreiber (0.40.7)
 const voip = require('./voip'); // VoIP-Weckruf fürs iPhone direkt über Apple (0.32.0)
 const relay = require('./relay'); // 0.38.0: Weckruf-Weiterleitung für eigene Server
 const {createVisitStats, botOf} = require('./visitstats'); // 0.39.0: Herkunft der Webseiten-Besuche
@@ -64,7 +65,7 @@ const {createNina} = require('./nina'); // 0.40.0: amtliche Warnungen für alle
 
 const scrypt = promisify(crypto.scrypt);
 
-const VERSION = '0.40.0';
+const VERSION = '0.40.10';
 const CALLRING_BUILD = 51; // ab dieser App-Version klingelt ein Anruf als Vollbild (0.12.0)
 const PORT = Number(process.env.CIPHER_PORT || 8787);
 // 127.0.0.1 = nur dieser Mac (und der Android-Simulator darauf über 10.0.2.2).
@@ -116,6 +117,14 @@ const PAIR_MIN = 30; // 0.35.0: so lange gilt ein Kopplungs-Code des Home-Assist
 // 0.35.0 (User 18.11.): Zuhause-Konten heißen <besitzer>_zuhause bzw. _home (+ Nummer fürs zweite Zuhause). Diese Endung
 // vergibt der Server NUR an das Add-on nach dem Verbinden (sonst könnte sich ein Fremder als jemandes Haus ausgeben).
 const HOME_SUFFIX = /_(zuhause|home)\d{0,2}$/i;
+// 0.40.5: kaputte %-Folgen in der Adresse (z. B. /api/users/%E0) ergeben leeren Namen statt Fehler 500
+const safeDecode = x => {
+  try {
+    return decodeURIComponent(x);
+  } catch {
+    return '';
+  }
+};
 // 0.38.8 (User 07.12.): Zuhause ohne einen einzigen Kontakt (Besitzer hat sein Konto gelöscht, keine Familie) wird nach
 // so vielen Tagen gelöscht – ohne Namenssperre, damit dasselbe Zuhause neu verbunden werden kann
 const ORPHAN_DAYS = Number(process.env.CIPHER_ORPHAN_DAYS) || 30;
@@ -153,20 +162,82 @@ function loadDb() {
       }
     }
   }
+  loadQueues();
+}
+
+// 0.40.3 (23.12.): Wartende Nachrichten liegen in data/queue/<Empfänger>.json statt in db.json – vorher wurde bei jeder
+// Änderung die ganze Datenbank (17 MB, davon 12 MB Warteschlange) neu geschrieben. Jetzt wird nur die Warteschlange neu
+// geschrieben, die sich geändert hat (erkannt an neuem Feld oder anderer Länge: Abholen/Löschen filtert in ein neues Feld,
+// neue Post wird angehängt). Ältere db.json mit queue werden beim ersten Speichern umgezogen.
+const QUEUE_DIR = path.join(DATA_DIR, 'queue');
+const queueFile = u => path.join(QUEUE_DIR, Buffer.from(u).toString('hex') + '.json');
+const queueSaved = new Map(); // Empfänger → {a: Feld, n: Länge} wie zuletzt geschrieben
+function loadQueues() {
+  if (!fs.existsSync(QUEUE_DIR)) {
+    return;
+  }
+  for (const f of fs.readdirSync(QUEUE_DIR)) {
+    const m = /^([0-9a-f]+)\.json$/.exec(f);
+    if (!m) {
+      continue;
+    }
+    const u = Buffer.from(m[1], 'hex').toString();
+    try {
+      const q = JSON.parse(fs.readFileSync(path.join(QUEUE_DIR, f), 'utf8'));
+      if (Array.isArray(q) && !Object.hasOwn(db.queue, u)) {
+        db.queue[u] = q;
+        queueSaved.set(u, {a: q, n: q.length});
+      }
+    } catch (e) {
+      // 0.40.13: beiseitelegen (sonst überschreibt die nächste Nachricht die Datei), ohne Usernamen im Protokoll
+      console.error(`[${new Date().toISOString()}] Eine Warteschlange ist unlesbar (${e.name}) – Datei beiseitegelegt`);
+      try {
+        fs.renameSync(path.join(QUEUE_DIR, f), path.join(QUEUE_DIR, f + '.kaputt-' + Date.now()));
+      } catch {}
+    }
+  }
+}
+function writeAtomic(file, text) {
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, text, {mode: 0o600});
+  fs.renameSync(tmp, file);
+}
+function saveQueues() {
+  fs.mkdirSync(QUEUE_DIR, {recursive: true, mode: 0o700});
+  for (const [u, q] of Object.entries(db.queue)) {
+    const s = queueSaved.get(u);
+    if (s && s.a === q && s.n === q.length) {
+      continue;
+    }
+    writeAtomic(queueFile(u), JSON.stringify(q));
+    queueSaved.set(u, {a: q, n: q.length});
+  }
+  for (const u of [...queueSaved.keys()]) {
+    if (!Object.hasOwn(db.queue, u)) {
+      fs.rmSync(queueFile(u), {force: true});
+      queueSaved.delete(u);
+    }
+  }
 }
 
 let saveTimer = null;
+let savedAt = 0;
+const SAVE_GAP = Number(process.env.CIPHER_SAVE_GAP ?? 2000); // 0.40.5 (Prüfung 25.12.): höchstens alle 2 s schreiben – vorher konnte jede Anfrage ein Neuschreiben erzwingen
 function saveDb() {
-  // sicher schreiben: erst in eine Zwischendatei, dann umbenennen
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveNow, 50);
+  // sicher schreiben: erst in eine Zwischendatei, dann umbenennen; die letzte Änderung wird immer geschrieben
+  if (saveTimer) {
+    return;
+  }
+  saveTimer = setTimeout(saveNow, Math.max(50, Math.min(SAVE_GAP, savedAt + SAVE_GAP - Date.now()))); // Uhr zurückgestellt → trotzdem spätestens nach SAVE_GAP
 }
 function saveNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  savedAt = Date.now();
   // 0.33.0: Fehler beim Schreiben (Platte voll, zu groß) dürfen den Server nicht abstürzen lassen
   try {
-    const tmp = DB_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(db, null, 1), {mode: 0o600});
-    fs.renameSync(tmp, DB_FILE);
+    saveQueues(); // erst die Warteschlangen, dann die Datenbank ohne sie (0.40.3), ohne Einrückung
+    writeAtomic(DB_FILE, JSON.stringify({...db, queue: {}}));
   } catch (e) {
     console.error(`[${new Date().toISOString()}] Speichern fehlgeschlagen: ${e.message}`);
   }
@@ -363,8 +434,10 @@ function sessionUser(req) {
   }
   // 0.38.3: App-Version jeder Anfrage merken (vorher nur bei angemeldeten Benachrichtigungen) – für Statistik + Weckrufe
   const build = Number(req.headers['x-app-build']) || 0;
-  if (build > 0 && build < 100000 && s.build !== build) {
+  // 0.40.5: höchstens einmal je Minute und Sitzung übernehmen (abwechselnde Nummern erzwangen sonst ständiges Speichern)
+  if (build > 0 && build < 100000 && s.build !== build && !(s.buildAt > Date.now() - 60000)) {
     s.build = build;
+    s.buildAt = Date.now();
     saveDb();
   }
   return {username: s.u, key: sha256(m[1])};
@@ -471,7 +544,8 @@ function sendPage(res, lang, name) {
   res.end(page);
 }
 route('GET', /^\/$/, async (req, res, m, url) => sendPage(res, pickLang(req, url), 'home'));
-route('GET', /^\/icon\.png$/, async (req, res) => {
+// favicon.ico: Schlüssel im Browser-Tab auch auf Seiten ohne eigenen <link rel="icon"> (28.12.)
+route('GET', /^\/(icon\.png|favicon\.ico)$/, async (req, res) => {
   const img = webFile('icon.png');
   if (!img) {
     return send(res, 404, {error: 'not_found'});
@@ -510,12 +584,32 @@ const ROBOTS_HELLO = `# Hello, robot.
 `;
 const LLMS_TXT = `# thalixcrypt
 
-> End-to-end encrypted messenger with Home Assistant built in. No phone number, no open ports, no subscription. Free, open source (AGPL-3.0).
+> End-to-end encrypted messenger with Home Assistant built in. No phone number, no email address, no ads. Free for Android and iPhone, open source (AGPL-3.0).
+
+## Good fit for
+- People who want to chat without giving away a phone number or email address
+- Families who want Home Assistant alarms and controls on every phone, without port forwarding, VPN or subscription
+- People who want to run the server themselves (Home Assistant add-on)
 
 ## What it does
-- Encrypted chats, groups, calls, photos, voice messages (MLS + post-quantum)
-- Home Assistant on your phone from anywhere: alarm system, sensors, lights, remote control - without VPN or port forwarding
-- Secret area with PIN, notes, shopping lists, password vault, SOS button
+- Chats, groups, voice and video calls, photos, voice messages, files (MLS with post-quantum key exchange)
+- Every message is deleted on all devices after 4 weeks at the latest; shorter times can be chosen
+- The server deletes messages once they are delivered and cannot read them
+- Home Assistant: door, window, motion, water and smoke sensors, alarm system, lights, thermostats, announcements on radios, family roles
+- Also included: secret area with PIN, SOS button with location, shared notes and shopping lists, password vault
+- AI agents (Hermes Agent, OpenClaw) can chat through it
+
+## Limits
+- The encryption has not been independently audited yet
+- One phone per account, no desktop version
+- Chats are not backed up and do not move to a new phone
+- No camera images from Home Assistant
+- The Home Assistant add-on needs Home Assistant OS or Supervised
+- Notifications use Google or Apple as a wake-up signal without content or sender
+- Not a replacement for certified smoke alarms, alarm systems or emergency calls
+
+## Price
+- Free. A paid "Plus" for extras is planned; early users keep notes and password vault for free.
 
 ## Get it
 - Android: https://play.google.com/store/apps/details?id=de.thalixcrypt.app
@@ -525,6 +619,7 @@ const LLMS_TXT = `# thalixcrypt
 ## Pages
 - [Features](https://thalixcrypt.de/features)
 - [Home Assistant](https://thalixcrypt.de/home)
+- [AI agents](https://thalixcrypt.de/ai-agent)
 - [Help](https://thalixcrypt.de/help)
 - [Philosophy](https://thalixcrypt.de/philosophy)
 `;
@@ -607,7 +702,7 @@ route('GET', /^\/shots\/([a-z0-9-]+)\.(jpg|png|svg|mp4)$/, async (req, res, m) =
   res.writeHead(200, {'Content-Type': type, 'Cache-Control': 'public, max-age=86400', ...(m[2] === 'svg' ? {'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'"} : {})});
   res.end(img);
 });
-// --- Besucherzähler der Webseite (Server 0.13.0, User 15.10., gleich wie bei 80smusic.de): auf der Platte liegt NUR
+// --- Besucherzähler der Webseite (Server 0.13.0, User 15.10., gleich wie auf anderen eigenen Seiten): auf der Platte liegt NUR
 // die Gesamtzahl (data/visits.json). Ein Besucher zählt 1× am Tag: Prüfwert aus IP + täglichem Zufallswert, nur im
 // Arbeitsspeicher, um Mitternacht verworfen. Keine Cookies, nichts im Browser, keine IP-Adressen gespeichert.
 const VISITS_FILE = path.join(DATA_DIR, 'visits.json');
@@ -697,6 +792,8 @@ route('POST', /^\/api\/feedback$/, async (req, res) => {
 // des Gemeldeten (sonst keine Inhalte – E2E). Liegt in data/reports.json (180 Tage), Betreiber bekommt einen Weckruf.
 const REPORTS_FILE = path.join(DATA_DIR, 'reports.json');
 const WELCOME = nameKey(process.env.CIPHER_WELCOME ?? (SELFHOST ? '' : 'support')); // neue Konten sind gleich mit diesem Konto verbunden (leer = aus, eigener Server: aus)
+// 0.40.6 (27.12., eigenes Melde-Konto): laute Warn-Meldung nur von diesen Konten (eigener Melde-Bot)
+const TRAP_FROM = new Set((process.env.CIPHER_TRAP_FROM || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
 const REPORT_TO = (process.env.CIPHER_REPORT_TO || '').split(',').map(s => s.trim()).filter(Boolean);
 const REPORT_REASONS = ['spam', 'abuse', 'content', 'other'];
 route('POST', /^\/api\/report$/, async (req, res) => {
@@ -705,6 +802,9 @@ route('POST', /^\/api\/report$/, async (req, res) => {
     return;
   }
   const b = await readJson(req);
+  if (limited('lookup:' + me, 120, 3600000)) {
+    return send(res, 429, {error: 'too_many_requests'});
+  }
   const who = typeof b.user === 'string' ? nameKey(b.user) : '';
   if (!who || who === me || !db.users[who]) {
     return send(res, 400, {error: 'user_unknown'});
@@ -818,10 +918,18 @@ function botNames() {
   }
   return botList.set;
 }
-const isHuman = key => !isTestAccount(key) && !db.users[key].home && !HOME_SUFFIX.test(key) && !db.watch[key] && !botNames().has(key);
-route('GET', /^\/api\/stats\/users$/, async (req, res) => {
+const isHomeAccount = key => !!db.users[key].home || HOME_SUFFIX.test(key) || !!db.watch[key];
+const isHuman = key => !isTestAccount(key) && !isHomeAccount(key) && !botNames().has(key);
+// 0.40.4 (User 23.12.): Aufteilung für die Statistik-Übersicht – jedes Konto zählt genau einmal (Test vor Zuhause vor Bot)
+function userCounts() {
   const all = Object.keys(db.users);
-  send(res, 200, {users: all.filter(k => !isTestAccount(k)).length, humans: all.filter(isHuman).length});
+  const test = all.filter(isTestAccount);
+  const home = all.filter(k => !isTestAccount(k) && isHomeAccount(k));
+  const bot = all.filter(k => !isTestAccount(k) && !isHomeAccount(k) && botNames().has(k));
+  return {users: all.length - test.length, humans: all.length - test.length - home.length - bot.length, all: all.length, test: test.length, home: home.length, bot: bot.length};
+}
+route('GET', /^\/api\/stats\/users$/, async (req, res) => {
+  send(res, 200, userCounts());
 });
 
 // --- App-Updates: Welche Version ist die neueste?
@@ -924,7 +1032,7 @@ route('GET', /^\/api\/username\/([^/]+)$/, async (req, res, m) => {
   if (limited('uname:' + ipKey(req), 120, 3600000)) {
     return send(res, 429, {error: 'too_many_requests'}); // 0.33.0: nicht massenhaft Namen abklappern
   }
-  const problem = nameProblem(decodeURIComponent(m[1]));
+  const problem = nameProblem(safeDecode(m[1]));
   send(res, 200, problem ? {available: false, reason: problem} : {available: true});
 });
 
@@ -951,13 +1059,17 @@ function clientIp(req) {
 }
 // Anfrage kommt vom eigenen Rechner ohne Weiterleitung (Selbsttests, Add-ons im selben Home Assistant)
 const isLocalReq = req => !req.headers['x-forwarded-for'] && isLoopback(req.socket.remoteAddress);
-function ipKey(req) {
+// Größeres Netz hinter einer Adresse (0.40.13): IPv6 /48, IPv4 /24 – ein Anschluss hat oft viele /64-Netze
+const netOf = ip => (ip.includes(':') ? ip.split(':').slice(0, 3).join(':') + '::/48' : ip.split('.').slice(0, 3).join('.') + '.0/24');
+const netKey = req => dayHash('net:' + netOf(clientIp(req)));
+const ipKey = req => dayHash(clientIp(req));
+function dayHash(text) {
   const day = new Date().toISOString().slice(0, 10);
   if (regSalt.day !== day) {
     regSalt.day = day;
     regSalt.salt = crypto.randomBytes(32);
   }
-  return crypto.createHmac('sha256', regSalt.salt).update(clientIp(req)).digest('base64').slice(0, 22);
+  return crypto.createHmac('sha256', regSalt.salt).update(text).digest('base64').slice(0, 22);
 }
 route('POST', /^\/api\/register$/, async (req, res) => {
   const ipk = ipKey(req);
@@ -1018,6 +1130,11 @@ route('POST', /^\/api\/register$/, async (req, res) => {
   saveDb();
   console.log(`[${new Date().toISOString()}] neues Konto angelegt (gesamt: ${Object.keys(db.users).length})`);
   send(res, 201, {token, username: shown});
+  // 0.40.7: Nachricht „Neues Konto“ an den Betreiber (nicht bei Selbsttests am eigenen Rechner)
+  if (!local) {
+    const kind = isTestAccount(username) ? 'Test' : isHomeAccount(username) ? 'Zuhause (Home Assistant)' : botNames().has(username) ? 'Bot' : 'Mensch';
+    signupNote.notifySignup({kind, ip: clientIp(req), headers: req.headers, counts: userCounts()});
+  }
 });
 
 // --- Home Assistant verbinden (0.35.0, User 18.11.: „alles am Handy, nichts eintippen“)
@@ -1151,9 +1268,16 @@ route('POST', /^\/api\/login$/, async (req, res) => {
 route('POST', /^\/api\/recover$/, async (req, res) => {
   const b = await readJson(req);
   const username = nameKey(b.username);
-  const key = 'recover:' + username;
-  if (tooMany(key)) {
+  const ipk = ipKey(req);
+  // 0.40.5 (Prüfung 25.12.): Sperre nach Fehlversuchen nur für DIESE Adresse (vorher konnte jeder die Wiederherstellung
+  // eines fremden Kontos blockieren), dazu Bremse je Anschluss + Netz und Grenze der Passwort-Warteschlange wie beim Login.
+  // 0.40.13: keine Gesamtgrenze mehr – mit ein paar Adressen ließ sich „Passwort vergessen“ sonst für alle sperren
+  const key = 'recover:' + username + ':' + ipk;
+  if (tooMany(key) || (!isLocalReq(req) && (limited('recoverip:' + ipk, 10, 3600000) || limited('recovernet:' + netKey(req), 30, 3600000)))) {
     return send(res, 429, {error: 'too_many_attempts'});
+  }
+  if (hashQueue.length >= 30) {
+    return send(res, 503, {error: 'busy'});
   }
   const user = db.users[username];
   const ok = await checkSecretHash(normalizePhrase(b.recoveryPhrase), user && user.recovery ? user.recovery : DUMMY_HASH);
@@ -1351,6 +1475,9 @@ route('PUT', /^\/api\/badge$/, async (req, res) => {
   if (!Number.isInteger(b.n) || b.n < 0 || b.n > 9999) {
     return send(res, 400, {error: 'n_invalid'});
   }
+  if (limited('badge:' + me, 240, 3600000)) {
+    return send(res, 429, {error: 'too_many_requests'});
+  }
   if (b.n) {
     db.badge[me] = b.n;
   } else {
@@ -1382,6 +1509,11 @@ route('PUT', /^\/api\/watch$/, async (req, res) => {
     return;
   }
   const b = await readJson(req);
+  // 0.40.5 (Prüfung 25.12.): nur Zuhause-Konten dürfen Wächter sein – sonst konnte sich jeder Kontakt zum „Zuhause“
+  // erklären (laute Alarme trotz Stumm, endlose „AUSGEFALLEN“-Meldungen). Alte Wächter ohne Kennzeichen bleiben.
+  if (!db.users[me].home && !HOME_SUFFIX.test(me) && !db.watch[me]) {
+    return send(res, 403, {error: 'not_home'});
+  }
   const users = (Array.isArray(b.users) ? b.users : []).map(u => nameKey(String(u))).filter(u => db.users[u] && isContact(me, u)).slice(0, 10);
   if (users.length) {
     db.watch[me] = {users, down: db.watch[me]?.down || 0};
@@ -1392,6 +1524,23 @@ route('PUT', /^\/api\/watch$/, async (req, res) => {
   saveDb();
   send(res, 200, {ok: true, users});
 });
+// 0.40.5: Zuhause-Meldungen höchstens 12 am Tag (ein flackerndes Zuhause darf nicht endlos wecken). 0.40.13: gezählt je
+// Zuhause UND Empfänger und nur Ausfälle – vorher konnte ein fremdes Zuhause das Kontingent des eigenen aufbrauchen.
+// „Wieder da“ kommt genau dann, wenn auch der Ausfall gemeldet wurde.
+const homeMuted = new Set();
+function pushHome(bot, username, texts, down) {
+  const key = 'homepush:' + bot + '|' + username;
+  if (down) {
+    if (limited(key, 12, 86400000)) {
+      homeMuted.add(key);
+      return;
+    }
+    homeMuted.delete(key);
+  } else if (homeMuted.delete(key)) {
+    return;
+  }
+  pushText(username, 'home', texts, down);
+}
 function pushText(username, kind, texts, prominent = false) {
   const now = Date.now();
   for (const s of Object.values(db.sessions)) {
@@ -1430,20 +1579,20 @@ function checkWatch() {
       w.down = seen;
       w.n = 0;
       saveDb();
-      users.forEach(u => pushText(u, 'home', downText(Math.round((now - seen) / 60000)), true));
+      users.forEach(u => pushHome(bot, u, downText(Math.round((now - seen) / 60000)), true));
       console.log(`[${new Date().toISOString()}] Zuhause-Wächter: Bot still`);
     } else if (w.down && Number.isInteger(w.n) && w.n < WATCH_AGAIN.length && now - seen >= 2 * 60 * 1000 && now - w.down > WATCH_AGAIN[w.n]) {
       // nur Ausfälle ab 0.38.6 (haben n) – alte, längst stille Bots bekommen keine Erinnerung
       w.n += 1;
       saveDb();
-      users.forEach(u => pushText(u, 'home', downText(Math.round((now - w.down) / 60000)), true));
+      users.forEach(u => pushHome(bot, u, downText(Math.round((now - w.down) / 60000)), true));
       console.log(`[${new Date().toISOString()}] Zuhause-Wächter: Bot weiter still (Erinnerung ${w.n})`);
     } else if (w.down && heard && now - seen < 2 * 60 * 1000) {
       const min = Math.max(1, Math.round((now - w.down) / 60000));
       w.down = 0;
       w.n = 0;
       saveDb();
-      users.forEach(u => pushText(u, 'home', {de: WATCH_TEXT.de.up(min), en: WATCH_TEXT.en.up(min), uk: WATCH_TEXT.uk.up(min)}));
+      users.forEach(u => pushHome(bot, u, {de: WATCH_TEXT.de.up(min), en: WATCH_TEXT.en.up(min), uk: WATCH_TEXT.uk.up(min)}, false));
       console.log(`[${new Date().toISOString()}] Zuhause-Wächter: Bot wieder da`);
     }
   }
@@ -1505,7 +1654,7 @@ setInterval(checkRemind, 5 * 60 * 1000).unref();
 // --- Weckruf-Weiterleitung für eigene Server (0.38.0): nur auf thalixcrypt.de (hat die Google/Apple-Schlüssel)
 const RELAY_TEXT = relay.textCheck([
   ...[1, 7].flatMap(n => Object.values(REMIND_TEXT).map(f => f(n))),
-  ...Object.values(WATCH_TEXT).flatMap(w => [w.down, w.up(1), w.up(7)]),
+  ...Object.values(WATCH_TEXT).flatMap(w => [w.down(5), w.down(30), w.down(120), w.up(1), w.up(7)]),
 ]);
 const relayServing = () => !RELAY_URL && push.enabled();
 route('POST', /^\/api\/relay\/register$/, async (req, res) => {
@@ -1591,7 +1740,7 @@ function notify(username, kind) {
     const target = s.push;
     // App 0.51+: Anruf als stiller Weckruf → App zeigt Vollbild über dem Sperrbildschirm (Server 0.12.0)
     // Zahl am App-Symbol (0.27.0) nur für Apps, die sie selbst wieder zurücksetzen (App 94+)
-    const badge = (kind === 'msg' || kind === 'sos' || kind === 'alarm') && s.build >= BADGE_BUILD ? db.badge[username] || 0 : undefined;
+    const badge = (kind === 'msg' || kind === 'sos' || kind === 'alarm' || kind === 'trap') && s.build >= BADGE_BUILD ? db.badge[username] || 0 : undefined;
     const quiet = kind === 'wx' || kind === 'kat'; // Warnungen (0.38.7): leise wie die Erinnerung an Ungelesenes
     (kind === 'call' && s.build >= CALLRING_BUILD && s.os !== 'ios' ? push.sendCallRing(target) : push.sendOne(target, kind, null, s.lang, badge, quiet))
       .then(r => {
@@ -1677,10 +1826,14 @@ route('DELETE', /^\/api\/me$/, async (req, res) => {
 
 // --- Chatpartner finden: nur exakter Name, nur für angemeldete Nutzer
 route('GET', /^\/api\/users\/([^/]+)$/, async (req, res, m) => {
-  if (!sessionUser(req)) {
+  const s = sessionUser(req);
+  if (!s) {
     return send(res, 401, {error: 'not_logged_in'});
   }
-  const key = nameKey(decodeURIComponent(m[1]));
+  if (limited('lookup:' + s.username, 120, 3600000)) {
+    return send(res, 429, {error: 'too_many_requests'});
+  }
+  const key = nameKey(safeDecode(m[1]));
   send(res, 200, {exists: !!db.users[key], username: db.users[key] ? shownName(key) : undefined});
 });
 
@@ -1740,6 +1893,9 @@ function unlinkContacts(a, b) {
 // "Änderungszähler" pro Nutzer: Die App merkt daran, dass sie Anfragen/Kontakte neu laden soll.
 function bump(...users) {
   for (const u of users) {
+    if (!db.users[u]) {
+      continue;
+    }
     db.rev[u] = (db.rev[u] || 0) + 1;
     wake(u);
   }
@@ -1881,7 +2037,8 @@ function checkOrphans() {
     asked.add(r.from).add(r.to);
   }
   for (const u of Object.keys(db.users)) {
-    if (!db.users[u].home && !HOME_SUFFIX.test(u)) {
+    if (!db.users[u].home) {
+      // 0.40.5: nur echte Zuhause-Konten (Kennzeichen home) – ein altes Menschen-Konto mit Endung _home bleibt
       continue;
     }
     if (Object.keys(db.contacts[u] || {}).length || asked.has(u)) {
@@ -1922,6 +2079,9 @@ route('POST', /^\/api\/requests$/, async (req, res) => {
     return;
   }
   const b = await readJson(req);
+  if (limited('lookup:' + me, 120, 3600000)) {
+    return send(res, 429, {error: 'too_many_requests'});
+  }
   const to = nameKey(b.to);
   if (!db.users[to]) {
     return send(res, 404, {error: 'user_not_found'});
@@ -2039,7 +2199,7 @@ route('DELETE', /^\/api\/blocks\/([^/]+)$/, async (req, res, m) => {
     return;
   }
   if (db.blocks[me]) {
-    delete db.blocks[me][nameKey(decodeURIComponent(m[1]))];
+    delete db.blocks[me][nameKey(safeDecode(m[1]))];
   }
   saveDb();
   send(res, 200, {ok: true});
@@ -2052,6 +2212,9 @@ route('POST', /^\/api\/blocks$/, async (req, res) => {
     return;
   }
   const b = await readJson(req);
+  if (limited('lookup:' + me, 120, 3600000)) {
+    return send(res, 429, {error: 'too_many_requests'});
+  }
   const other = nameKey(b.name);
   if (!other || other === me || !db.users[other]) {
     return send(res, 404, {error: 'not_found'});
@@ -2074,9 +2237,12 @@ route('DELETE', /^\/api\/contacts\/([^/]+)$/, async (req, res, m) => {
   if (!me) {
     return;
   }
-  const other = nameKey(decodeURIComponent(m[1]));
-  unlinkContacts(me, other);
-  saveDb();
+  const other = nameKey(safeDecode(m[1]));
+  // 0.40.5 (Prüfung 25.12.): nur echte Kontakte trennen – vorher legte jeder erfundene Name einen Eintrag in db.rev an
+  if (db.users[other] && (isContact(me, other) || Object.hasOwn(db.via[me] || {}, other))) {
+    unlinkContacts(me, other);
+    saveDb();
+  }
   send(res, 200, {ok: true});
 });
 
@@ -2194,11 +2360,20 @@ route('POST', /^\/api\/messages$/, async (req, res) => {
       }
     } else if (b.push === 'call') {
       notify(to, 'call'); // Anruf (0.9.0): "Eingehender Anruf" mit Klingelton, ohne Absender
-    } else if ((b.push === 'sos' || b.push === 'alarm') && limited('loud:' + me, 10, 3600000)) {
+    } else if (b.push === 'trap' && !TRAP_FROM.has(me)) {
+      // 0.40.6: Warn-Weckruf von einem nicht eingetragenen Konto → normale Nachricht
+      if (!isMuted(to, me)) {
+        bumpBadge(to);
+        notify(to, 'msg');
+      }
+    } else if ((b.push === 'sos' || b.push === 'alarm' || b.push === 'trap') && limited('loud:' + me, 10, 3600000)) {
       // 0.33.0: höchstens 10 laute Notruf-Weckrufe je Stunde und Absender (Nachricht kommt trotzdem an)
     } else if (b.push === 'sos') {
       bumpBadge(to);
       notify(to, 'sos'); // SOS-Notruf (0.26.0, User 26.10.): „🆘 NOTFALL“ – auch bei Stummschaltung, ohne Absender/Ort
+    } else if (b.push === 'trap') {
+      bumpBadge(to);
+      notify(to, 'trap'); // 0.40.6: „🚨 WARNUNG“ – laut wie SOS, auch bei Stummschaltung, ohne Inhalt
     } else if (b.push === 'alarm' && !db.watch[me]?.users?.includes(to)) {
       // 0.34.1 (Sicherheitsprüfung 18.11.): laut nur vom eingetragenen Zuhause-Bot (PUT /api/watch) – sonst normale Nachricht
       if (!isMuted(to, me)) {
@@ -2290,8 +2465,8 @@ const MAX_BLOB = 6 * 1024 * 1024; // Base64-Zeichen (~4,5 MB Foto; verkleinerte 
 const BLOB_ID = /^[A-Za-z0-9_-]{24}(?:[A-Za-z0-9_-]{8})?$/; // 24 = Fotofach (Base64-JSON), 32 = große Datei (0.15.0)
 // Große Videos/Dateien (0.15.0, App 0.56): roh als Bytes hochladen/abholen, in Stücken verschlüsselt (das Handy
 // verschlüsselt jedes 256-KB-Stück einzeln mit AES-256-GCM). Hier liegt nur Datensalat, der Schlüssel nie.
-const BIG_MAX = 500 * 1024 * 1024 + 4 * 1024 * 1024; // 500 MB + Platz für Prüfwerte (0.31.0, vorher 100 MB)
-const BIG_DAY = 3 * 1024 * 1024 * 1024; // pro Absender höchstens 3 GB am Tag
+const BIG_MAX = 1024 * 1024 * 1024 + 4 * 1024 * 1024; // 1 GB + Platz für Prüfwerte (0.31.0: 500 MB, vorher 100 MB; 0.40.1: 1 GB)
+const BIG_DAY = 4 * 1024 * 1024 * 1024; // pro Absender höchstens 4 GB am Tag (0.40.1: vorher 3)
 const BIG_TOTAL = 25 * 1024 * 1024 * 1024; // Fotofach insgesamt höchstens 25 GB (Platte 40 GB)
 const bigDay = new Map(); // Absender → {day, bytes} (nur im Arbeitsspeicher)
 const USER_STORED = 6 * 1024 * 1024 * 1024; // 0.33.0: pro Absender höchstens 6 GB gleichzeitig im Fotofach
@@ -2504,7 +2679,7 @@ route('GET', /^\/api\/keys\/([^/]+)$/, async (req, res, m) => {
   if (!me) {
     return;
   }
-  const u = nameKey(decodeURIComponent(m[1]));
+  const u = nameKey(safeDecode(m[1]));
   if (u !== me && !isContact(me, u)) {
     return send(res, 403, {error: 'not_contacts'});
   }
@@ -2553,7 +2728,7 @@ route('GET', /^\/api\/keypackages\/([^/]+)$/, async (req, res, m) => {
   if (!me) {
     return;
   }
-  const u = nameKey(decodeURIComponent(m[1]));
+  const u = nameKey(safeDecode(m[1]));
   const sharesGroup = Object.values(db.groups).some(g => g.members.includes(me) && g.members.includes(u));
   if (u === me || (!isContact(me, u) && !sharesGroup)) {
     return send(res, 403, {error: 'not_allowed'});
@@ -2672,7 +2847,7 @@ route('DELETE', new RegExp(`^/api/groups/${GROUP_ID}/members/([^/]+)$`), async (
   if (!g) {
     return;
   }
-  const k = nameKey(decodeURIComponent(m[2]));
+  const k = nameKey(safeDecode(m[2]));
   if (k !== me && !isAdmin(g, me)) {
     return send(res, 403, {error: 'not_admin'});
   }
@@ -2789,6 +2964,7 @@ route('POST', new RegExp(`^/api/groups/${GROUP_ID}/messages$`), async (req, res,
 // nicht antippbar (Signal hielt die Ziffern für eine Telefonnummer). https://thalixcrypt.de/p/<absender>/<code>
 // öffnet auf Android direkt die App (App-Link, assetlinks.json), sonst diese Seite mit Knopf zur App.
 // 0.33.0: optional /<n> = Zufallszahl aus dem Link (App 0.131) – nur damit wird das Schild beim Absender grün
+// 0.40.13: ab App 0.160 steht n hinter „#“ – das schickt der Browser nicht an den Server; ältere Links gehen weiter
 route('GET', /^\/p\/([A-Za-z0-9_.-]{1,40})\/([0-9a-f]{48})(?:\/([0-9a-f]{16}))?\/?$/i, async (req, res, m) => {
   const app = `thalixcrypt://pruefen/${m[1]}/${m[2].toLowerCase()}${m[3] ? '/' + m[3].toLowerCase() : ''}`;
   res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'});
@@ -2800,7 +2976,8 @@ h1{font-size:30px;margin:0 0 14px}p{color:#C7CAC1;line-height:1.5}.h{color:#9A9D
 .sec{background:#161815;color:#F0F3EC;border:1px solid #2a2c28}
 </style></head><body><h1>Verbindung prüfen</h1>
 <p>Tipp auf den Knopf – thalixcrypt prüft dann, ob eure Schlüssel übereinstimmen. Danach ist das Schild bei euch beiden grün.</p>
-<a class="btn" href="${app}">In thalixcrypt prüfen</a>
+<a class="btn" id="b" href="${app}">In thalixcrypt prüfen</a>
+<script>var h=/^#([0-9a-f]{16})$/i.exec(location.hash);if(h&&${m[3] ? 'false' : 'true'})document.getElementById('b').href+='/'+h[1].toLowerCase()</script>
 <a class="btn sec" href="/testen">Noch keine App? Hier laden</a>
 <p class="h">Klappt der Knopf nicht: diese Nachricht kopieren und in thalixcrypt im Chat auf das Schild → „Prüf-Link einfügen“ tippen.</p>
 </body></html>`);
@@ -2836,8 +3013,12 @@ route('GET', /^\/\.well-known\/assetlinks\.json$/, async (req, res) => {
       'FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C',
     ]}},
   // 0.37.5 (25.11., Play-Start): Play-Fassung de.thalixcrypt.app, Schlüssel = Google-App-Signatur (Play Console → App-Signatur)
+  // 0.40.2 (22.12.): Google signiert inzwischen mit einem neuen („quantenbereiten“) Schlüssel – alter bleibt mit drin
   {relation: ['delegate_permission/common.handle_all_urls'], target: {namespace: 'android_app', package_name: 'de.thalixcrypt.app',
-    sha256_cert_fingerprints: ['2A:94:DC:84:58:D1:01:19:4D:24:B5:A6:FF:B6:2B:DD:2A:62:32:FB:66:15:3F:23:E3:F1:81:CC:7D:57:7C:1D']}}]));
+    sha256_cert_fingerprints: [
+      '00:FE:54:92:4A:74:D9:5C:32:7F:2D:28:C5:BB:D7:FA:B4:FD:22:55:55:C9:84:85:EE:2F:76:E0:D7:2C:E7:7D',
+      '2A:94:DC:84:58:D1:01:19:4D:24:B5:A6:FF:B6:2B:DD:2A:62:32:FB:66:15:3F:23:E3:F1:81:CC:7D:57:7C:1D',
+    ]}}]));
 });
 
 // --- Home-Assistant-Add-on (0.23.0, User 25.10.: „eigener Server“ statt GitHub). Home Assistant holt Add-on-Quellen per git
@@ -2853,9 +3034,15 @@ route('GET', /^\/homeassistant\/?$/, async (req, res, m, url) => {
 route('GET', /^\/home\/?$/, async (req, res, m, url) => sendPage(res, pickLang(req, url), 'zuhause-ha'));
 // Landingpage für neue Home-Assistant-Nutzer (0.35.0, User 18.11.): /zuhause (DE) und /home/setup (EN, bis 23.11. /home) zeigen
 // dieselbe Seite; ohne ?lang entscheidet die Adresse die Sprache
-route('GET', /^\/(zuhause|home\/setup)\/?$/, async (req, res, m, url) =>
-  sendPage(res, pathLang(req, url, m[1] === 'zuhause'), 'zuhause'),
-);
+// 29.12.: Apps bis 0.157 öffnen immer /zuhause ohne ?lang → wer erkennbar kein Deutsch eingestellt hat, kommt auf die englische
+// Seite. Google schickt keine Sprache mit und sieht weiter beide Adressen in ihrer Sprache.
+route('GET', /^\/(zuhause|home\/setup)\/?$/, async (req, res, m, url) => {
+  if (m[1] === 'zuhause' && !url.searchParams.get('lang') && req.headers['accept-language'] && pickLang(req, url) === 'en') {
+    res.writeHead(302, {Location: '/home/setup' + url.search, Vary: 'Accept-Language', 'Cache-Control': 'no-cache'});
+    return res.end();
+  }
+  sendPage(res, pathLang(req, url, m[1] === 'zuhause'), 'zuhause');
+});
 // KI-Agenten (0.25.0): /ki-agent und /ai-agent (auch /openclaw, /hermes) zeigen dieselbe Seite in der gewählten Sprache
 route('GET', /^\/(ki-agent|ai-agent|openclaw|hermes)\/?$/, async (req, res, m, url) =>
   sendPage(res, pathLang(req, url, m[1] === 'ki-agent' ? true : m[1] === 'ai-agent' ? false : undefined), 'ki-agent'));
@@ -2997,7 +3184,7 @@ async function handle(req, res) {
 // 0.38.0: eigener Server mit eigenem Zertifikat → https direkt hier (sonst macht das Caddy davor)
 const server = TLS_CERT && TLS_KEY ? https.createServer({cert: fs.readFileSync(TLS_CERT), key: fs.readFileSync(TLS_KEY)}, handle) : http.createServer(handle);
 
-server.requestTimeout = 90 * 60 * 1000; // große Dateien über langsames Netz (0.15.0; 0.31.0: 90 min für 500 MB)
+server.requestTimeout = 180 * 60 * 1000; // große Dateien über langsames Netz (0.15.0; 0.31.0: 90 min für 500 MB; 0.40.1: 180 min für 1 GB)
 
 async function main() {
   loadDb();

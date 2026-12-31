@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Djordje Pavlovic
 // Geräte im Haus suchen (User 02.11., Entwurf docs/entwuerfe/zuhause-scan.png): das Add-on ruft im Heimnetz „Wer ist da?“
-// (SSDP/UPnP, wie damals vom Mac aus, als die Kenwood-Radios gefunden wurden), fragt Pi-hole unter „pi.hole“ und nimmt dazu,
+// (SSDP/UPnP), fragt Pi-hole unter „pi.hole“ und nimmt dazu,
 // was Home Assistant selbst schon entdeckt hat. Braucht host_network im Add-on (sonst kommt der Ruf nicht ins Heimnetz).
 import dgram from 'node:dgram';
 import type {ScanItem} from '../../app/src/home/haModel';

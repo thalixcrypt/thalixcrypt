@@ -10,6 +10,7 @@ import {
   Pressable,
   StyleSheet,
   ScrollView,
+  Keyboard,
   KeyboardAvoidingView,
   BackHandler,
   Animated,
@@ -41,11 +42,11 @@ import {
   CheckIcon,
   PlusIcon,
 } from '../components/icons';
-import {t} from '../lib/i18n';
+import {getLang, t} from '../lib/i18n';
 import {applyFocus, setTermsSeen, type Focus} from '../lib/uiPrefs';
 import legal from '../legal/rechtliches.json';
 import {onPairWaiting, pairWaiting} from '../lib/pairLink';
-import {GUIDE_URL} from './HomePairScreen';
+import {homeSetupUrl} from '../lib/help';
 import {FOCUS_OPTIONS} from './FocusScreen';
 import {HouseIcon, ChatBubbleIcon} from '../components/icons';
 import ServerPicker, {type PickResult} from '../components/ServerPicker';
@@ -143,7 +144,7 @@ export default function OnboardingScreen({navigation, route}: Props) {
   const [password2, setPassword2] = useState('');
   const [ageOk, setAgeOk] = useState(false); // Mindestalter 16 bestätigt (0.61, Nutzungsbedingungen Abschnitt 3)
   // Schritt 1b
-  const words = useMemo(makeRecoveryWords, []);
+  const words = useMemo(() => makeRecoveryWords(getLang()), []);
   const [wroteDown, setWroteDown] = useState(false);
   // Schritt 4
   const [pin, setPin] = useState('');
@@ -190,6 +191,21 @@ export default function OnboardingScreen({navigation, route}: Props) {
   const [formError, setFormError] = useState('');
   const [showMissing, setShowMissing] = useState(false);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  // Tastatur beim Registrieren (29.12., Fund: sie verdeckte „Passwort wiederholen“): Eingabetaste springt weiter, beide
+  // Passwortfelder rutschen nach oben, „Zurück“ macht solange Platz
+  const pw1Ref = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const pw2Ref = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const pwY = useRef(0);
+  const [kbOpen, setKbOpen] = useState(false);
+  useEffect(() => {
+    const a = Keyboard.addListener('keyboardDidShow', () => setKbOpen(true));
+    const b = Keyboard.addListener('keyboardDidHide', () => setKbOpen(false));
+    return () => {
+      a.remove();
+      b.remove();
+    };
+  }, []);
+  const showField = (y: number) => setTimeout(() => scrollRef.current?.scrollTo({y: Math.max(0, y - 4), animated: true}), 250);
   const [showPw, setShowPw] = useState(false); // Auge: Passwörter sichtbar
   // Anmeldung erst nach festgelegter PIN wirklich speichern
   const [pendingLogin, setPendingLogin] = useState<{token: string; username: string} | null>(null);
@@ -598,6 +614,9 @@ export default function OnboardingScreen({navigation, route}: Props) {
             style={styles.inputText}
             value={username}
             onChangeText={setUsername}
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => pw1Ref.current?.focus()}
             placeholder={t('dein_username')}
             placeholderTextColor="#5d615a"
             autoCapitalize="none"
@@ -619,12 +638,17 @@ export default function OnboardingScreen({navigation, route}: Props) {
         </View>
         {nameHint}
 
-        <Text style={styles.label}>{t('Passwort')}</Text>
+        <Text style={styles.label} onLayout={e => (pwY.current = e.nativeEvent.layout.y)}>{t('Passwort')}</Text>
         <View style={styles.input}>
           <TextInput
             style={styles.inputText}
+            ref={pw1Ref}
             value={password}
             onChangeText={setPassword}
+            onFocus={() => showField(pwY.current)}
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => pw2Ref.current?.focus()}
             key={showPw ? 'shown' : 'hidden'} // neu aufbauen, sonst überschreibt Android den Tastatur-Typ
             secureTextEntry={showPw ? undefined : true}
             keyboardType={showPw ? 'visible-password' : 'default'}
@@ -643,8 +667,11 @@ export default function OnboardingScreen({navigation, route}: Props) {
         <View style={[styles.input, password2.length > 0 && !pwMatch && {borderColor: colors.dangerBright + '88'}]}>
           <TextInput
             style={styles.inputText}
+            ref={pw2Ref}
             value={password2}
             onChangeText={setPassword2}
+            onFocus={() => showField(pwY.current)}
+            returnKeyType="done"
             key={showPw ? 'shown' : 'hidden'} // neu aufbauen, sonst überschreibt Android den Tastatur-Typ
             secureTextEntry={showPw ? undefined : true}
             keyboardType={showPw ? 'visible-password' : 'default'}
@@ -1169,10 +1196,10 @@ export default function OnboardingScreen({navigation, route}: Props) {
             <Pressable
               style={({pressed}) => [styles.btn, pressed && styles.pressed]}
               onPress={() => {
-                Linking.openURL(GUIDE_URL + '#schritt2').catch(() => {});
+                Linking.openURL(homeSetupUrl(true)).catch(() => {});
                 toApp();
               }}>
-              <Text style={styles.btnText}>{t('Zurück zur Anleitung')}</Text>
+              <Text style={styles.btnText}>{t('Zuhause jetzt verbinden')}</Text>
             </Pressable>
             <Pressable onPress={toApp} hitSlop={10}>
               <Text style={styles.backLink}>{t('Erst mal umsehen')}</Text>
@@ -1191,7 +1218,7 @@ export default function OnboardingScreen({navigation, route}: Props) {
               onPress={next}>
               <Text style={styles.btnText}>{nextLabel}</Text>
             </Pressable>
-            {showBackLink && (
+            {showBackLink && !(kbOpen && step === 'account') && (
               <Pressable onPress={goBack} hitSlop={10}>
                 <Text style={styles.backLink}>{t('Zurück')}</Text>
               </Pressable>

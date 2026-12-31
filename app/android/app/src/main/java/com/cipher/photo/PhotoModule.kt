@@ -37,6 +37,8 @@ class PhotoModule(private val ctx: ReactApplicationContext) : ReactContextBaseJa
     // kopierte Bilder vom letzten Mal (älter als 10 Minuten) wegräumen
     worker.execute {
       File(ctx.cacheDir, "clip").listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 10 * 60_000L) it.delete() }
+      // Prüfung 25.12.: unverschlüsselte Kamera-Fotos, die ein Absturz/leerer Akku vor dem Verkleinern liegen ließ
+      File(ctx.cacheDir, "capture").listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 2 * 60_000L) it.delete() }
     }
   }
 

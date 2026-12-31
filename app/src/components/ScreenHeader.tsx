@@ -4,12 +4,13 @@ import React from 'react';
 import {View, Text, Pressable, StyleSheet} from 'react-native';
 import {colors} from '../theme/colors';
 import {ChevronLeftIcon} from './icons';
+import {t} from '../lib/i18n';
 
 // Kopfzeile fuer Unterseiten: Zurueck-Pfeil + grosser Titel
 export default function ScreenHeader({title, onBack, right}: {title: string; onBack: () => void; right?: React.ReactNode}) {
   return (
     <View style={styles.header}>
-      <Pressable onPress={onBack} hitSlop={12} accessibilityLabel="Zurück" style={styles.back}>
+      <Pressable onPress={onBack} hitSlop={12} accessibilityLabel={t('Zurück')} style={styles.back}>
         <ChevronLeftIcon size={26} color={colors.textPrimary} />
       </Pressable>
       <Text style={styles.title} numberOfLines={1}>

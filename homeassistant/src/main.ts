@@ -27,14 +27,19 @@ import {httpTransport} from '../../app/src/messaging/transport';
 import {e2eTransport} from '../../app/src/messaging/e2eTransport';
 import {seal, open} from '../../app/src/messaging/envelope';
 import {makeRecoveryWords} from '../../app/src/lib/recoveryWords';
-import {buildHaState, haServiceCall, type HaItem, type HaNetDev, type HaState, type ScanResult} from '../../app/src/home/haModel';
+import {langOf, trText} from './lang';
+import {applyOut, buildHaState, haServiceCall, outCandidates, type HaItem, type HaNetDev, type HaState, type ScanResult} from '../../app/src/home/haModel';
 import {scanHome, type Found} from './scan';
 import {radioSound} from './radioSound';
 import {FIRETV_KEYS, MAX_CUSTOM, ONKYO_INPUT, ONKYO_NET, RC_DEVS, TV_KEYS, type RcDev, type RcView} from '../../app/src/home/haRemote';
 import {applyFamSet, famCanControl, famView, type FamFile} from '../../app/src/home/haFamily';
 import {SAY_PAUSE_MS, SAY_ROUNDS, sayVolume, validSayReq, type RadioSet, type SayStatus} from '../../app/src/home/haSay';
-import {MON_DEFAULT, MON_EVERY_MS, isMesh, monDur, monStep, type MonSet, type MonTrack, type MonView} from '../../app/src/home/haMon';
-import {applyChange, defaultRules, validRules, validAlarmCfg, wxKindOf, ALARM_CFG_DEFAULT, ENTRY_NAME, RULE_LEVEL, WX_DEFAULT, WX_INFO, type AlarmCfg, type ArmMode, type HaArm, type HaRule, type HaRulesView, type HomeNote, type HomeWarn, type Level, type RuleKind} from '../../app/src/home/haRules';
+import {MON_DEFAULT, MON_EVERY_MS, MON_FAILS as MON_FAILS_OUT, isMesh, monDur, monStep, type MonSet, type MonTrack, type MonView} from '../../app/src/home/haMon';
+import {ZB_DEVICE_CLASS, ZB_PAIR_S, flowData, flowFields, flowText, zbKindOf, type FlowField, type FlowReq, type FlowView, type ZbDev, type ZbReq, type ZbView} from '../../app/src/home/haSetup';
+import {downCandidates, findDown, orderRooms, type EditReq, type EditView} from '../../app/src/home/haEdit';
+import {AUTO_LEARN_S, AUTO_MAX, autoId, btnAutomation, guessTrig, haAutos, schedAutomation, type AutoReq, type AutoView, type BtnTrig} from '../../app/src/home/haAuto';
+import {UPD_MAX_AHEAD, UPD_WAKE_EVERY, UPD_WAKE_MS, issueList, unsupList, updCat, updRunOrder, type UpdIssue, type UpdUns, type UpdItem, type UpdPlan, type UpdRes, type UpdSet, type UpdView, type UpdWake} from '../../app/src/home/haUpd';
+import {applyChange, defaultRules, validRules, validAlarmCfg, wxKindOf, ALARM_CFG_DEFAULT, ENTRY_NAME, HOUSE_SOUND, RULE_LEVEL, WX_DEFAULT, WX_INFO, type AlarmCfg, type ArmMode, type HaArm, type HaRule, type HaRulesView, type HomeNote, type HomeWarn, type Level, type RuleKind} from '../../app/src/home/haRules';
 
 Object.defineProperty(globalThis, 'crypto', {
   value: {getRandomValues: webcrypto.getRandomValues.bind(webcrypto), subtle: subtleShim},
@@ -156,6 +161,17 @@ const haNote = async (service: 'create' | 'dismiss', data: object) => {
     signal: AbortSignal.timeout(15000),
   }).catch(e => log('Mitteilung in Home Assistant:', e?.message || e));
 };
+// Sprache von Home Assistant (Einstellungen → System → Allgemein) für die Verbinden-Mitteilung; unbekannt → Deutsch + Englisch wie bisher
+async function haLang(): Promise<string> {
+  const base = process.env.THX_HA_URL ? process.env.THX_HA_URL.replace(/^ws/, 'http').replace(/\/websocket$/, '') : 'http://supervisor/core/api';
+  try {
+    const r = await fetch(`${base}/config`, {headers: {Authorization: 'Bearer ' + (process.env.SUPERVISOR_TOKEN || process.env.THX_HA_TOKEN)}, signal: AbortSignal.timeout(10000)});
+    const l = ((await r.json()) as {language?: string}).language;
+    return typeof l === 'string' && l ? l.slice(0, 2).toLowerCase() : 'de';
+  } catch {
+    return 'de';
+  }
+}
 async function pairHome(): Promise<void> {
   for (;;) {
     const p = await call<{code: string; secret: string; minutes: number}>('/api/pair', {method: 'POST', body: '{}'});
@@ -169,7 +185,12 @@ async function pairHome(): Promise<void> {
     const link = OWN_SERVER ? `thalixcrypt://zuhause/${code}` : `${SERVER}/z/${code}`;
     const pretty = code.slice(0, 3) + '-' + code.slice(3);
     log(`Verbinden: Mitteilung „Mit thalixcrypt verbinden“ in Home Assistant – Link ${link} (Code ${pretty}).`);
-    await haNote('create', {
+    const de = (await haLang()) === 'de';
+    await haNote('create', !de ? {
+      title: 'Connect with thalixcrypt',
+      message: `**[Open in thalixcrypt](${OWN_SERVER ? link : link + '?lang=en'})**\n\nTap the link on your phone – thalixcrypt opens and connects your home with your phone. ` +
+        `The link is valid for ${p.data.minutes} minutes and works once.\n\nNo app yet? [Get it here](https://thalixcrypt.de/home/setup)\n\nOn a computer? In thalixcrypt go to Home → “Enter code”: **${pretty}**`,
+    } : {
       title: 'Mit thalixcrypt verbinden',
       message: `**[In thalixcrypt öffnen](${link})**\n\nTippe auf den Link – thalixcrypt öffnet sich und verbindet dein Zuhause mit deinem Handy. ` +
         `Der Link gilt ${p.data.minutes} Minuten und nur einmal.\n\nKein Handy zur Hand? In thalixcrypt unter Zuhause → „Code eingeben“: **${pretty}**` +
@@ -234,7 +255,7 @@ async function login(): Promise<string> {
 }
 
 const rid = () => randomBytes(15).toString('base64url');
-type State = {greeted: string[]; told?: string[]; batLow?: string[]; trustV?: number; trustTold?: string[]; avatarSent?: Record<string, number>; invited?: Record<string, number>; warnTold?: string[]}; // told: schon gemeldete Updates („entity@version“), batLow: schon gemeldete leere Batterien
+type State = {greeted: string[]; told?: string[]; batLow?: string[]; trustV?: number; trustTold?: string[]; avatarSent?: Record<string, number>; invited?: Record<string, number>; warnTold?: string[]; langs?: Record<string, string>}; // langs: Sprache je App (ha-req.l);  told: schon gemeldete Updates („entity@version“), batLow: schon gemeldete leere Batterien
 const state: State = readJson<State>('state.json') ?? {greeted: []};
 
 // ---------- Benachrichtigungen (03.11., Entwurf docs/entwuerfe/zuhause-meldungen.png) + Alarmanlage (zuhause-alarmknopf.png)
@@ -399,6 +420,10 @@ async function main() {
       if (w.ok) {
         watchSent = watch;
         log(`Zuhause-Wächter: ${w.data.users.join(', ') || '–'} bekommen Bescheid, wenn ich mich 15 Minuten nicht melde.`);
+      } else if (w.status === 403) {
+        // Server 0.40.5: Wächter nur für Zuhause-Konten aus der Kopplung – nicht bei jedem Durchlauf erneut fragen
+        watchSent = watch;
+        log('Zuhause-Wächter nicht möglich: Dieses Konto wurde ohne Kopplung angelegt. Für Ausfall-Meldungen das Zuhause in der App neu verbinden.');
       }
     }
     for (const u of contacts) {
@@ -480,8 +505,14 @@ async function main() {
   };
 
   // extra = Zusatzfelder der Nachricht (hal = Notfall-Meldung), push = Weckruf (alarm = laut wie SOS, auch bei Stummschaltung)
-  const send = async (to: string, text: string, extra: object = {}, push: boolean | 'alarm' = true): Promise<string | null> => {
+  // lit = Text eines Menschen bzw. einer eigenen Automation → nie übersetzen (29.12.)
+  const userLang = (u: string) => (HA_MODE ? langOf(state.langs, u, NAME) : 'de');
+  const send = async (to: string, text0: string, extra0: object = {}, push: boolean | 'alarm' | 'trap' = true, lit = false): Promise<string | null> => {
     const id = rid();
+    const l = lit ? 'de' : userLang(to);
+    const text = trText(text0, l);
+    const hal = (extra0 as {hal?: {n?: string}}).hal;
+    const extra = hal?.n ? {...extra0, hal: {...hal, n: trText(hal.n, l)}} : extra0;
     const r = await t.send(to, id, seal({t: 'msg', text: text.slice(0, 4000), ts: Date.now(), ...extra} as any), push);
     log(r.ok ? `Nachricht an ${to} gesendet.` : `Nachricht an ${to} fehlgeschlagen: ${r.ok ? '' : r.error}`);
     return r.ok ? id : null;
@@ -617,6 +648,7 @@ async function main() {
   let reg: {at: number; e: any[]; d: any[]; a: any[]} = {at: 0, e: [], d: [], a: []};
   const watchers = new Map<string, number>(); // wer die Seite gerade offen hat (bis wann Änderungen schicken)
   let raw = new Map<string, any>(); // letzter Rohstand aller Entitäten (für „Zu Hause“ und die FRITZ!Box-Liste)
+  let outCfg: string = readJson<{out?: string}>('edit.json')?.out ?? 'auto'; // Außenfühler (24.12.): auto | none | Temperatur-Entität
   const noReg = new Set<string>(); // Entitäten ohne Eintrag in der Liste (z. B. zone.home) – lösen kein Neuholen aus
   const loadReg = async () => {
     const [e, d, a] = await Promise.all([
@@ -625,6 +657,44 @@ async function main() {
       haCall({type: 'config/area_registry/list'}).catch(() => []), // Räume für die Kategorien-Seiten (1.8.0)
     ]);
     reg = {at: Date.now(), e, d, a};
+  };
+  // Fenster-offen-Erkennung eines Heizkörper-Thermostats ist kein Kontakt (Nutzer-Mail 23.12.) – zählt nie für Alarm/Fenster-Meldung
+  const isThermoWin = (id: string) => {
+    const dev = reg.e.find((e: any) => e.entity_id === id)?.device_id;
+    return !!dev && reg.e.some((e: any) => e.device_id === dev && String(e.entity_id).startsWith('climate.'));
+  };
+  // zählt nicht für Alarm/Fenster-Meldung: Thermostat-Erkennung oder vom Verwalter ausgenommen (24.12.)
+  const notCounted = (id: string) => isThermoWin(id) || (rules.ac?.off ?? []).includes(id);
+  const alarmoId = (): string | undefined => reg.e.find((e: any) => e.platform === 'alarmo' && String(e.entity_id).startsWith('alarm_control_panel.') && !e.disabled_by)?.entity_id;
+  // Zustand von Alarmo (eigene Funktion: im WebSocket-Teil heißt die Nachricht ebenfalls „raw“ – dort käme sonst das Falsche)
+  const alarmoState = () => String((alarmoId() && raw.get(alarmoId()!)?.state) || 'disarmed');
+  const alarmoNeedsCode = (arm: boolean) => {
+    const a = (alarmoId() && raw.get(alarmoId()!)?.attributes) || {};
+    return !!a.code_format && (!arm || a.code_arm_required !== false);
+  };
+  const alarmoItem = (id: string): HaItem | null => {
+    const s = raw.get(id);
+    if (!s) {
+      return null;
+    }
+    const st = String(s.state);
+    const a = s.attributes || {};
+    const sf = Number(a.supported_features) || 0;
+    const ams = [sf & 2 ? 'away' : '', sf & 1 ? 'home' : '', sf & 4 ? 'night' : ''].filter(Boolean).join(',') || 'away';
+    const mode = (st.startsWith('armed_') ? st.slice(6) : String(a.arm_mode || '').replace(/^armed_/, '')) as ArmMode;
+    const on = st.startsWith('armed') || st === 'arming' || st === 'pending' || st === 'triggered';
+    const delay = Number(a.delay) || 0;
+    const till = (st === 'arming' || st === 'pending') && delay ? Date.parse(s.last_changed) + delay * 1000 : 0;
+    const open = Object.keys(a.open_sensors || {}).map(e => String(raw.get(e)?.attributes?.friendly_name || e)).join(', ');
+    return {
+      id: 'thx.alarm', n: 'Alarmanlage', g: 'alarm', k: 'thx', st: on ? 'on' : 'off', via: 'alarmo', ams,
+      ...(['away', 'home', 'night'].includes(mode) && on ? {am: mode} : {}),
+      ...(till > Date.now() ? {till} : {}),
+      ...(st === 'pending' ? {ent: (open || 'Alarmo').slice(0, 40)} : {}),
+      ...(a.code_format ? {code: a.code_arm_required === false ? 1 : 2} : {}),
+      ...(a.changed_by ? {v: String(a.changed_by).slice(0, 20)} : {}),
+      ...(s.last_changed ? {since: Date.parse(s.last_changed)} : {}),
+    };
   };
   const snapshot = async (): Promise<HaState> => {
     let fresh = false;
@@ -647,6 +717,13 @@ async function main() {
     }
     raw = new Map(states.map((x: any) => [x.entity_id, x]));
     const st = buildHaState(states, reg.e, reg.d, reg.a);
+    st.items = applyOut(st.items, states, reg.e, reg.d, outCfg); // Außenfühler statt Vorhersage (24.12.)
+    const off = new Set(rules.ac?.off ?? []);
+    for (const i of st.items) {
+      if (i.g === 'opening' && !i.nx && off.has(i.id)) {
+        i.nx = 'off'; // vom Verwalter ausgenommen – die App zeigt ihn unter „Nicht überwacht“
+      }
+    }
     await addFavorites(st);
     addUsage(st);
     st.items.push(srvItem());
@@ -654,7 +731,12 @@ async function main() {
     // 19.12.: am = Modus, till = Zeit zum Rausgehen/Ausschalten läuft, ent = Eingangstür offen, mo = Bewegungsmelder da („Abwesend“ wählbar)
     const ar = rules.arm;
     const hasMotion = [...raw.values()].some(x => String(x.entity_id).startsWith('binary_sensor.') && MOTION.includes(x.attributes?.device_class));
-    st.items.unshift({id: 'thx.alarm', n: 'Alarmanlage', g: 'alarm', k: 'thx', st: ar.on ? 'on' : 'off', ...(ar.by ? {v: ar.by.slice(0, 20)} : {}), ...(ar.at ? {since: ar.at} : {}),
+    const ao = alarmoId();
+    const aoItem = ao ? alarmoItem(ao) : null;
+    if (aoItem) {
+      st.items = st.items.filter(i => i.id !== ao); // Alarmo steckt im Schild, nicht noch einmal als eigene Kachel
+      st.items.unshift(aoItem);
+    } else st.items.unshift({id: 'thx.alarm', n: 'Alarmanlage', g: 'alarm', k: 'thx', st: ar.on ? 'on' : 'off', ...(ar.by ? {v: ar.by.slice(0, 20)} : {}), ...(ar.at ? {since: ar.at} : {}),
       ...(ar.on ? {am: ar.m ?? 'night'} : {}), ...(ar.entry ? {till: ar.entry.till, ent: ar.entry.n.slice(0, 40)} : ar.exitTill ? {till: ar.exitTill} : {}), ...(hasMotion ? {mo: 1} : {})});
     lastState = st;
     return lastState;
@@ -918,6 +1000,8 @@ async function main() {
   const monT = new Map<string, MonTrack>(); // Stand je Gerät/Funknetz (nur Arbeitsspeicher)
   let monNet: MonTrack | undefined;
   let monAt = 0;
+  const MON_PAR = 8; // gleichzeitige Pings
+  const MON_MAX_W = 40; // höchstens so viele überwachte Geräte
   let pingBroken = false; // Ping geht im Container nicht (fehlendes Recht) → Geräte nur über die FRITZ!Box-Liste
   const pingMs = (ip: string) =>
     new Promise<number | null>(res => {
@@ -936,26 +1020,51 @@ async function main() {
         res(null);
       });
     });
+  // 21.12.: nach einem Neustart von Home Assistant sind die FRITZ!Box-Einträge einige Minuten „unavailable“ (ohne Adresse) –
+  // dann die zuletzt bekannte Adresse anpingen bzw. gar nicht werten (vorher: Fehlalarm „Mesh-Würfel nicht erreichbar“)
+  const monIp = new Map<string, string>();
   const monCands = () =>
     reg.e
       .filter(e => e.platform === 'fritz' && e.entity_id.startsWith('device_tracker.') && !e.disabled_by)
       .map(e => {
         const s = raw.get(e.entity_id);
         const n = (devName(e.device_id) || String(s?.attributes?.friendly_name || e.entity_id)).slice(0, 40);
-        const ip = String(s?.attributes?.ip || '');
-        return {id: e.entity_id as string, n, ip: /^[0-9a-f.:]{3,45}$/i.test(ip) ? ip : '', home: s?.state === 'home'};
+        const ip0 = String(s?.attributes?.ip || '');
+        if (/^[0-9a-f.:]{3,45}$/i.test(ip0)) {
+          monIp.set(e.entity_id, ip0);
+        }
+        const ip = monIp.get(e.entity_id) ?? '';
+        return {id: e.entity_id as string, n, ip, home: s?.state === 'home', unk: !s || s.state === 'unavailable' || s.state === 'unknown'};
       });
   const monWatched = (c: {id: string; n: string}) => (mon.w ? mon.w.includes(c.id) : MON_DEFAULT.test(c.n) && !ownIps().has(raw.get(c.id)?.attributes?.ip));
   const monBands = () =>
     reg.e
-      .filter(e => e.platform === 'fritz' && e.entity_id.startsWith('switch.') && /wi_?fi|wlan/i.test(e.entity_id) && !/guest|gast/i.test(e.entity_id) && !e.disabled_by)
+      // nicht die Internet-Schalter einzelner Geräte (21.12.: Gerät „wlan0“ = WLAN-Reserve von Home Assistant galt als Funknetz)
+      .filter(e => e.platform === 'fritz' && e.entity_id.startsWith('switch.') && /wi_?fi|wlan/i.test(e.entity_id) && !/guest|gast|internetzugang|internet_access/i.test(e.entity_id) && !e.disabled_by)
       .map(e => {
         const id = e.entity_id as string;
         const band = /2_4/.test(id) ? '2,4 GHz' : /6_?ghz/.test(id) ? '6 GHz' : /5_?ghz/.test(id) ? '5 GHz' : '';
         return {id, n: band ? `WLAN ${band}` : String(raw.get(id)?.attributes?.friendly_name || id).replace(/^.*?(Wi-?Fi|WLAN)\s*/i, 'WLAN ').slice(0, 30), on: raw.get(id)?.state === 'on'};
       });
+  // Sirenen aus Home Assistant (22.12., Facebook-Hinweis „eine Sirene, die still ihre Kopplung verliert, merkt niemand“):
+  // immer überwacht – „unavailable“ 3× hintereinander = nicht erreichbar (Zigbee/Z-Wave haben keine Adresse zum Anpingen)
+  const monSirens = () =>
+    [...raw.values()]
+      .filter(x => String(x.entity_id).startsWith('siren.') && !reg.e.find(e => e.entity_id === x.entity_id)?.disabled_by)
+      .map(x => ({id: x.entity_id as string, n: String(x.attributes?.friendly_name || x.entity_id).slice(0, 40), st: String(x.state)}));
+  // Funk-Geräte (25.12., Entwurf docs/entwuerfe/ueberwachung-funk.png): Batterie und „zuletzt gemeldet“ vom selben Gerät
+  const devEnts = (id: string) => {
+    const dev = reg.e.find((e: any) => e.entity_id === id)?.device_id;
+    return dev ? reg.e.filter((e: any) => e.device_id === dev).map((e: any) => raw.get(e.entity_id)).filter(Boolean) : [];
+  };
+  const zigInfo = (id: string) => {
+    const ents = devEnts(id);
+    const b = ents.find((x: any) => String(x.entity_id).startsWith('sensor.') && x.attributes?.device_class === 'battery' && isFinite(Number(x.state)));
+    const seen = Math.max(0, ...ents.map((x: any) => Date.parse(x.last_reported || x.last_updated || '') || 0));
+    return {...(b ? {bat: Number(b.state)} : {}), ...(seen ? {seen} : {})};
+  };
   const monAlert = new Map<string, string>(); // Gerät → offene orange Karte (geht bei „wieder da“ von selbst zu)
-  const monTell = async (key: string, title: string, text: string, up = false) => {
+  const monTell = async (key: string, title: string, text: string, up = false, quiet = false) => {
     log('Überwachung:', title);
     const open = up ? active.get(monAlert.get(key) ?? '') : undefined;
     monAlert.delete(key);
@@ -972,7 +1081,7 @@ async function main() {
       await notifyRule('mon', text, title, undefined, 3);
       return;
     }
-    const id = await notifyRule('mon', text, title, undefined, up || !mon.loud ? 3 : 2);
+    const id = await notifyRule('mon', text, title, undefined, up || quiet || !mon.loud ? 3 : 2);
     if (id && !up) {
       monAlert.set(key, id);
     }
@@ -1008,10 +1117,18 @@ async function main() {
     }
     // Geräte: nur die überwachten prüfen (Ping parallel; ohne Ping bzw. ohne Adresse: Stand in der FRITZ!Box-Liste)
     const list = monCands().filter(monWatched);
-    const res = await Promise.all(list.map(async c => (c.ip && !pingBroken ? await pingMs(c.ip) : c.home ? 0 : null)));
+    // höchstens MON_PAR Pings gleichzeitig (Prüfung 25.12.: vorher bis zu 150 Prozesse auf einmal)
+    const res: Array<number | null | undefined> = [];
+    for (let i = 0; i < list.length; i += MON_PAR) {
+      const part = list.slice(i, i + MON_PAR);
+      res.push(...(await Promise.all(part.map(async c => (c.ip && !pingBroken ? await pingMs(c.ip) : c.home ? 0 : c.unk ? undefined : null)))));
+    }
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
-      const r = monStep(monT.get(c.id), res[i], now);
+      if (res[i] === undefined) {
+        continue; // ohne Adresse und ohne Stand in der FRITZ!Box-Liste: nicht werten
+      }
+      const r = monStep(monT.get(c.id), res[i] as number | null, now);
       monT.set(c.id, r.t);
       const wl = isMesh(c.n) ? !mon.wlan : false; // Mesh-Würfel zählen zum WLAN
       if (wl) {
@@ -1021,6 +1138,33 @@ async function main() {
         await monTell(c.id, `${c.n} nicht erreichbar`, `📡 ${c.n} ist im Heimnetz nicht erreichbar (3× geprüft, seit ${clock(r.t.since ?? now)}).${netOk ? ' Internet läuft.' : ''}`);
       } else if (r.change === 'up' && r.was) {
         await monTell(c.id, `${c.n} wieder da`, `✅ ${c.n} ist wieder erreichbar (war ${monDur(now - r.was)} weg).`, true);
+      }
+    }
+    for (const c of monSirens()) {
+      if (c.st === 'unknown') {
+        continue; // gerade nach dem Start von Home Assistant
+      }
+      const r = monStep(monT.get(c.id), c.st === 'unavailable' ? null : 0, now);
+      monT.set(c.id, r.t);
+      if (r.change === 'down') {
+        await monTell(c.id, `${c.n} nicht erreichbar`, `🚨 Sirene ${c.n} ist nicht erreichbar (3× geprüft, seit ${clock(r.t.since ?? now)}). Im Notfall bleibt sie still – bitte Strom/Batterie und Kopplung prüfen.`);
+      } else if (r.change === 'up' && r.was) {
+        await monTell(c.id, `${c.n} wieder da`, `✅ Sirene ${c.n} ist wieder erreichbar (war ${monDur(now - r.was)} weg).`, true);
+      }
+    }
+    // Außenfühler: 2 Std. ohne Messwert (applyOut) = nicht erreichbar → leise Meldung, kein 3×-Prüfen (er funkt selten)
+    const out = lastState?.items.find(x => x.k === 'out');
+    if (out) {
+      const was = monT.get(out.id);
+      const down = out.st !== 'on';
+      if (down && was && was.st !== 'down') {
+        monT.set(out.id, {st: 'down', f: MON_FAILS_OUT, since: out.ts ?? now});
+        await monTell(out.id, `${out.n} meldet sich nicht`, `🌡️ ${out.n} hat seit ${clock(out.ts ?? now)} keinen Messwert geschickt – Batterie prüfen oder näher ans Haus. Bis dahin zeigt die App die Wetter-Vorhersage.`, false, true);
+      } else if (!down && was?.st === 'down') {
+        monT.set(out.id, {st: 'ok', f: 0});
+        await monTell(out.id, `${out.n} wieder da`, `✅ ${out.n} misst wieder (war ${monDur(now - (was.since ?? now))} still).`, true);
+      } else if (!was) {
+        monT.set(out.id, down ? {st: 'down', f: MON_FAILS_OUT, since: out.ts ?? now} : {st: 'ok', f: 0});
       }
     }
     if (now - monSaved > 10 * 60e3) {
@@ -1064,7 +1208,18 @@ async function main() {
       v: mon.v, at: monAt, inet: mon.inet, wlan: mon.wlan, loud: mon.loud,
       net: {st: monNet?.st ?? 'unk', ...(monNet?.st !== 'down' && inet?.since ? {since: inet.since} : monNet?.since ? {since: monNet.since} : {}), ...(inet?.dmax ? {dn: inet.dmax} : {}), ...(inet?.umax ? {up: inet.umax} : {}), hb, outs: outs.slice(-20)},
       bands: monBands().map(b => ({n: b.n, on: b.on})),
-      devs: monCands()
+      devs: [
+        ...monSirens().map(c => {
+          const s = tr(c.id);
+          return {id: c.id, n: c.n, w: true, z: 1 as const, ...zigInfo(c.id), st: s ? s.st : ('unk' as const), ...(s?.since ? {since: s.since} : {}), ...(s?.f ? {f: s.f} : {})};
+        }),
+        ...(lastState?.items ?? [])
+          .filter(x => x.k === 'out')
+          .map(x => ({
+            id: x.id, n: x.n, w: true, z: 1 as const, ...zigInfo(x.id), ...(x.bat !== undefined ? {bat: x.bat} : {}), ...(x.ts ? {seen: x.ts} : {}),
+            ...(x.st === 'on' && x.t !== undefined ? {t: x.t} : {}), st: x.st === 'on' ? ('ok' as const) : ('down' as const), ...(x.st !== 'on' && x.ts ? {since: x.ts} : {}),
+          })),
+        ...monCands()
         .map(c => {
           const w = monWatched(c);
           const s = tr(c.id);
@@ -1073,23 +1228,25 @@ async function main() {
             st: w && s ? s.st : 'unk', ...(w && s?.ms !== undefined ? {ms: Math.round(s.ms)} : {}), ...(w && s?.since ? {since: s.since} : {}), ...(w && s?.f ? {f: s.f} : {}),
           };
         })
-        .sort((a, b) => Number(b.w) - Number(a.w) || a.n.localeCompare(b.n))
-        .slice(0, 150),
+        .sort((a, b) => Number(b.w) - Number(a.w) || a.n.localeCompare(b.n)),
+      ].slice(0, 150),
     };
   };
   const monApply = (s: MonSet, by: string) => {
-    if (s.inet !== undefined) {
+    // Prüfung 25.12.: Internet-/WLAN-Überwachung und laut/leise ändert nur der Verwalter, die Familie wählt nur Geräte
+    const admin = by === ADMIN;
+    if (admin && s.inet !== undefined) {
       mon.inet = s.inet;
     }
-    if (s.wlan !== undefined) {
+    if (admin && s.wlan !== undefined) {
       mon.wlan = s.wlan;
     }
-    if (s.loud !== undefined) {
+    if (admin && s.loud !== undefined) {
       mon.loud = s.loud;
     }
     if (s.w) {
       const known = new Set(monCands().map(c => c.id));
-      mon.w = s.w.filter(id => known.has(id));
+      mon.w = s.w.filter(id => known.has(id)).slice(0, MON_MAX_W);
       for (const id of [...monT.keys()]) {
         if (id.startsWith('device_tracker.') && !mon.w.includes(id)) {
           monT.delete(id);
@@ -1104,6 +1261,297 @@ async function main() {
     monCheck().catch(e => log('Überwachung:', e?.message || e));
     setInterval(() => monCheck().catch(e => log('Überwachung:', e?.message || e)), MON_EVERY_MS);
   }, 30000); // erst prüfen, wenn Home Assistant + Geräteliste geladen sind
+
+  // ---------- Bereich „Home Assistant“ – Updates (User 11.12., Entwurf docs/entwuerfe/zuhause-ha-bereich.png, gebaut 21.12.):
+  // offene Updates (update.*) an die Familie, Zeitplan in updates.json. Fällige Updates laufen nacheinander (Geräte, Add-ons,
+  // Home Assistant, Betriebssystem zuletzt); „Sicherung vorher“ = EINE Komplett-Sicherung (hassio.backup_full) vor allen.
+  // Danach Meldung (Regel 'pihole' = Updates): geklappt leise, Fehler oder danach mehr Geräte weg = Stufe 2.
+  // Startet das Betriebssystem den Rechner neu, wertet das Add-on den Lauf nach dem Neustart aus (upd.run).
+  // Geräte mit Batterie (23.12., Orb-Update scheiterte 2×: das Gerät schläft, nachts weckt es niemand): nur „jetzt“, nach der
+  // Sicherung Meldung „Taste drücken“, dann 5 Min. lang alle 15 s install versuchen (wake). bk = letzte Sicherung (für „Nochmal“).
+  type UpdRun = {ids: string[]; at: number; to: Record<string, string>; n: Record<string, string>; un: number; err: Record<string, string>; bat?: string[]; wake?: UpdWake};
+  type UpdFile = {plans: UpdPlan[]; last: UpdRes[]; told: string[]; run?: UpdRun; bk?: number};
+  const upd: UpdFile = {plans: [], last: [], told: [], ...(readJson<UpdFile>('updates.json') ?? {})};
+  const saveUpd = () => writeJson('updates.json', upd);
+  let updItems: UpdItem[] = [];
+  let updIss: UpdIssue[] = []; // Punkt 6: Reparatur-Hinweise von Home Assistant
+  let updUns: UpdUns[] = []; // Punkt 6: Geräte, die die App noch nicht zeigt
+  let updAt = 0;
+  let updBusy = false;
+  const updWatchers = new Map<string, number>(); // wer die Seite offen hat (bekommt Änderungen 5 Min. lang)
+  const unavailable = (states: any[]) => states.filter(x => x.state === 'unavailable').length;
+  const updLoad = async (): Promise<UpdItem[]> => {
+    const states = (await haCall({type: 'get_states'})) as any[];
+    if (Date.now() - reg.at > 600e3) {
+      await loadReg().catch(() => null);
+    }
+    const plat = new Map<string, string>(reg.e.map((e: any) => [e.entity_id, e.platform]));
+    // Sicherheitswarnung von Home Assistant (z. B. „orjson“ am 11.12.) steht als Reparatur-Hinweis der Art homeassistant_alerts
+    const issues = await haCall({type: 'repairs/list_issues'}).then((r: any) => (Array.isArray(r?.issues) ? r.issues : [])).catch(() => []);
+    const alert = issues.some((i: any) => i?.domain === 'homeassistant_alerts' && !i.ignored);
+    // Gerät mit Batterie = ein Sensor desselben Geräts misst die Batterie
+    const devOf = new Map<string, string>(reg.e.filter((e: any) => e.device_id).map((e: any) => [e.entity_id, e.device_id]));
+    const batDev = new Set(states.filter(x => x.entity_id.startsWith('sensor.') && x.attributes?.device_class === 'battery').map(x => devOf.get(x.entity_id)).filter(Boolean));
+    updItems = states
+      .filter(x => x.entity_id.startsWith('update.') && x.state === 'on')
+      .map(x => {
+        const a = x.attributes ?? {};
+        const p = plat.get(x.entity_id);
+        const it: UpdItem = {
+          id: x.entity_id,
+          n: String(a.title || a.friendly_name || x.entity_id).replace(/\s+(Update|Firmware)$/i, '').slice(0, 60),
+          iv: String(a.installed_version ?? '').slice(0, 40),
+          lv: String(a.latest_version ?? '').slice(0, 40),
+          c: updCat(x.entity_id, p, alert || /security|sicherheit/i.test(String(a.release_summary ?? ''))),
+          inst: ((a.supported_features ?? 0) & 1) === 1,
+          ...(a.in_progress ? {run: true} : {}),
+          ...(p === 'pi_hole' ? {help: 'pihole' as const} : {}),
+          ...(batDev.has(devOf.get(x.entity_id)) ? {bat: true as const} : {}),
+          ...(a.in_progress && typeof a.update_percentage === 'number' ? {pct: a.update_percentage} : {}),
+        };
+        return it;
+      });
+    updAt = Date.now();
+    // Punkt 6 (24.12.): „Braucht dich“ + „Noch nicht in der App“; Sicherheitswarnung steht schon oben als Update
+    const issDom = [...new Set(issues.map((i: any) => String(i?.domain || '')).filter(Boolean))];
+    const issTr = issDom.length ? ((await haCall({type: 'frontend/get_translations', language: 'de', category: 'issues', integration: issDom}).catch(() => null))?.resources ?? {}) : {};
+    updIss = issueList(issues, k => issTr[k], updItems.some(i => i.c === 'sec'));
+    updUns = unsupList(states, reg.e);
+    // geplant, aber inzwischen woanders aktualisiert → Planung weg
+    const gone = upd.plans.filter(pl => !upd.run?.ids.includes(pl.id) && !updItems.some(i => i.id === pl.id));
+    if (gone.length) {
+      upd.plans = upd.plans.filter(pl => !gone.includes(pl));
+      saveUpd();
+    }
+    // Sicherheits-Update: einmal pro Version mit Ton melden (Stufe 2)
+    for (const i of updItems.filter(x => x.c === 'sec' && !upd.told.includes(`${x.id}:${x.lv}`))) {
+      upd.told = [...upd.told, `${i.id}:${i.lv}`].slice(-30);
+      saveUpd();
+      await notifyRule('pihole', `🔒 Sicherheits-Update für Home Assistant: ${i.n} ${i.lv}. Home Assistant empfiehlt es so schnell wie möglich – einplanen in der App unter Zuhause → Home Assistant.`, `Sicherheits-Update: ${i.n} ${i.lv}`, undefined, 2);
+    }
+    return updItems;
+  };
+  const updView = (): UpdView => ({
+    at: updAt,
+    items: updItems.map(i => (upd.run?.ids.includes(i.id) ? {...i, run: true} : i)),
+    plans: upd.plans.map(pl => (upd.run?.ids.includes(pl.id) ? {...pl, run: true} : pl)),
+    last: upd.last,
+    ...(upd.run?.wake ? {wake: upd.run.wake} : {}),
+    iss: updIss,
+    uns: updUns,
+  });
+  const updPush = async () => {
+    for (const [u, till] of updWatchers) {
+      if (till < Date.now()) {
+        updWatchers.delete(u);
+      } else {
+        await t.send(u, rid(), seal({t: 'ha-upd', v: updView()}), false).catch(() => null);
+      }
+    }
+  };
+  const updApply = (s: UpdSet, by: string) => {
+    if (upd.run?.ids.includes(s.id)) {
+      return; // läuft schon
+    }
+    upd.plans = upd.plans.filter(pl => pl.id !== s.id);
+    if (s.del) {
+      log(`Update: Planung ${s.id} abgebrochen von ${by}.`);
+    } else {
+      const i = updItems.find(x => x.id === s.id);
+      const at = s.at === 0 ? Date.now() : s.at;
+      // Batterie-Gerät nur „jetzt“ (nachts drückt niemand eine Taste)
+      if (!i || !i.inst || i.run || at > Date.now() + UPD_MAX_AHEAD || at < Date.now() - 10 * 60e3 || (i.bat && s.at !== 0)) {
+        saveUpd();
+        return;
+      }
+      upd.plans.push({id: i.id, n: i.n, lv: i.lv, at, bk: s.bk, by});
+      log(`Update: ${i.n} ${i.lv} eingeplant von ${by} für ${new Date(at).toLocaleString('de-DE', {timeZone: tz})}${s.bk ? ' (mit Sicherung)' : ''}.`);
+      if (s.at === 0) {
+        setTimeout(() => updTick().catch(e => log('Update:', e?.message || e)), 1500);
+      }
+    }
+    saveUpd();
+  };
+  const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+  // warten, bis das Update durch ist (Home Assistant startet dabei evtl. neu → Verbindung kurz weg, einfach weiter fragen)
+  const updWait = async (id: string, lv: string) => {
+    const end = Date.now() + 45 * 60e3;
+    while (Date.now() < end) {
+      await sleep(20e3);
+      const x = ((await haCall({type: 'get_states'}).catch(() => null)) as any[] | null)?.find(y => y.entity_id === id);
+      if (x && !x.attributes?.in_progress && (x.state === 'off' || x.attributes?.installed_version === lv)) {
+        return;
+      }
+    }
+  };
+  const updFinish = async () => {
+    const r = upd.run;
+    if (!r) {
+      return;
+    }
+    const states = (await haCall({type: 'get_states'})) as any[];
+    const res: UpdRes[] = r.ids.map(id => {
+      const x = states.find(y => y.entity_id === id);
+      const ok = !x || x.state === 'off' || x.attributes?.installed_version === r.to[id];
+      return {id, n: r.n[id], to: r.to[id], ok, at: Date.now(), ...(ok ? {} : {m: r.err[id] || `noch Version ${x?.attributes?.installed_version ?? '?'}`, ...(r.bat?.includes(id) ? {bat: true as const} : {})})};
+    });
+    const more = unavailable(states) - r.un;
+    upd.last = [...res, ...upd.last].slice(0, 10);
+    upd.plans = upd.plans.filter(pl => !r.ids.includes(pl.id));
+    delete upd.run;
+    saveUpd();
+    const good = res.filter(x => x.ok);
+    const bad = res.filter(x => !x.ok);
+    const list = (l: UpdRes[]) => l.map(x => `${x.n} ${x.to}`).join(', ');
+    const warnMore = more > 3 ? ` Danach sind ${more} Geräte mehr nicht erreichbar als vorher – bitte in Home Assistant nachsehen.` : '';
+    const text = bad.length
+      ? `⚠️ Update hat nicht geklappt: ${bad.map(x => `${x.n} (${x.m})`).join(', ')}.${good.length ? ` Geklappt: ${list(good)}.` : ''}${warnMore}`
+      : `✅ Update fertig: ${list(good)}.${warnMore}`;
+    log(`Update: ${text}`);
+    fire('thalixcrypt_update', {ok: !bad.length, done: good.map(x => x.id), failed: bad.map(x => x.id)});
+    await notifyRule('pihole', text, bad.length ? 'Update hat nicht geklappt' : `Update fertig: ${list(good)}`, undefined, bad.length || warnMore ? 2 : 3);
+    await updLoad().catch(() => null);
+    await updPush();
+  };
+  const updRun = async (due: UpdPlan[]) => {
+    await updLoad();
+    const todo = due
+      .map(pl => ({pl, i: updItems.find(x => x.id === pl.id)}))
+      .filter((x): x is {pl: UpdPlan; i: UpdItem} => !!x.i && x.i.inst)
+      .sort((a, b) => updRunOrder(a.i.id, a.i.c) - updRunOrder(b.i.id, b.i.c));
+    upd.plans = upd.plans.filter(pl => !due.includes(pl) || todo.some(x => x.pl === pl));
+    if (!todo.length) {
+      saveUpd();
+      return;
+    }
+    const states = (await haCall({type: 'get_states'})) as any[];
+    upd.run = {ids: todo.map(x => x.i.id), at: Date.now(), to: Object.fromEntries(todo.map(x => [x.i.id, x.i.lv])), n: Object.fromEntries(todo.map(x => [x.i.id, x.i.n])), un: unavailable(states), err: {}, bat: todo.filter(x => x.i.bat).map(x => x.i.id)};
+    saveUpd();
+    await updPush();
+    // „Nochmal“ kurz nach einem Lauf: Sicherung der letzten Stunde reicht
+    if (todo.some(x => x.pl.bk) && Date.now() - (upd.bk ?? 0) < 3600e3) {
+      log('Update: Sicherung von vor weniger als 1 Std. reicht.');
+    } else if (todo.some(x => x.pl.bk)) {
+      log('Update: Komplett-Sicherung vorher …');
+      try {
+        await haCall({type: 'call_service', domain: 'hassio', service: 'backup_full', service_data: {name: `thalixcrypt vor Update ${new Date().toLocaleString('de-DE', {timeZone: tz})}`}}, 45 * 60e3);
+        log('Update: Sicherung fertig.');
+        upd.bk = Date.now();
+        saveUpd();
+      } catch (e: any) {
+        for (const x of todo) {
+          upd.run.err[x.i.id] = 'Sicherung ging nicht – Update nicht gestartet';
+        }
+        upd.run.to = Object.fromEntries(todo.map(x => [x.i.id, 'Sicherung ging nicht']));
+        log('Update: Sicherung ging nicht:', e?.message || e);
+        await updFinish();
+        return;
+      }
+    }
+    for (const {i} of todo) {
+      log(`Update: ${i.n} ${i.iv} → ${i.lv} …`);
+      if (i.bat) {
+        if (await updWake(i)) {
+          await updWait(i.id, i.lv);
+        }
+        continue;
+      }
+      // Home Assistant/Betriebssystem/Supervisor starten dabei neu – die Antwort kommt evtl. nie, darum nicht darauf warten
+      const self = i.c === 'core' || i.c === 'sec';
+      try {
+        await haCall({type: 'call_service', domain: 'update', service: 'install', service_data: {entity_id: i.id, backup: false}}, self ? 20e3 : 30 * 60e3);
+      } catch (e: any) {
+        if (!self) {
+          upd.run.err[i.id] = String(e?.message || e).slice(0, 120);
+          saveUpd();
+          continue;
+        }
+      }
+      await updWait(i.id, i.lv);
+    }
+    await sleep(4 * 60e3); // Geräte nach dem Neustart wieder auftauchen lassen
+    await updFinish();
+  };
+  // Batterie-Gerät: Meldung „Taste drücken“, dann bis zu 5 Min. alle 15 s install. true = Update läuft bzw. ist durch.
+  const updWake = async (i: UpdItem): Promise<boolean> => {
+    const r = upd.run!;
+    const till = Date.now() + UPD_WAKE_MS;
+    r.wake = {id: i.id, n: i.n, till, k: 0};
+    const card = await notifyRule('pihole', `👆 Jetzt eine Taste an „${i.n}“ drücken – das Gerät hat eine Batterie und schläft. Für das Update muss es kurz wach sein, ich versuche es 5 Minuten lang.`, `Jetzt eine Taste an ${i.n} drücken`, undefined, 2);
+    // orange Karte schließt sich von selbst, sobald das Gerät wach ist bzw. die 5 Min. um sind (wie bei der Überwachung)
+    const close = async (text: string) => {
+      const a = card ? active.get(card) : undefined;
+      if (!a || a.done) {
+        return;
+      }
+      a.done = {by: NAME, how: 'me'};
+      for (const u of a.to) {
+        await send(u, text, {hal: {id: a.id, n: a.n, at: a.at, k: 'upd', lv: 2, done: a.done}}, false).catch(() => null);
+      }
+      await putNote({id: a.id, k: a.k, lv: a.lv, n: a.n, at: a.at, done: a.done}, a.to);
+    };
+    const started = async () => {
+      const x = ((await haCall({type: 'get_states'}).catch(() => null)) as any[] | null)?.find(y => y.entity_id === i.id);
+      return !!x && (x.attributes?.in_progress || x.state === 'off' || x.attributes?.installed_version === i.lv);
+    };
+    while (Date.now() < till) {
+      r.wake.k++;
+      saveUpd();
+      await updPush();
+      const t0 = Date.now();
+      let err = '';
+      try {
+        // ZHA wartet bei wachem Gerät evtl. das ganze Update ab → nach 40 s nur noch nachsehen, ob es läuft
+        await haCall({type: 'call_service', domain: 'update', service: 'install', service_data: {entity_id: i.id, backup: false}}, 40e3);
+      } catch (e: any) {
+        err = String(e?.message || e);
+      }
+      if (!err || (await started())) {
+        log(`Update: ${i.n} ist wach (Versuch ${r.wake.k}).`);
+        delete r.wake;
+        await close(`✅ ${i.n} ist wach – das Update läuft jetzt (ca. 20 Min.). Gerät bitte liegen lassen.`);
+        saveUpd();
+        await updPush();
+        return true;
+      }
+      await sleep(Math.max(0, UPD_WAKE_EVERY - (Date.now() - t0)));
+    }
+    log(`Update: ${i.n} hat 5 Min. lang nicht reagiert.`);
+    delete r.wake;
+    await close(`${i.n} hat 5 Minuten lang nicht reagiert – das Update ist nicht gestartet.`);
+    r.err[i.id] = 'Das Gerät hat geschlafen – in den 5 Minuten wurde keine Taste gedrückt';
+    saveUpd();
+    await updPush();
+    return false;
+  };
+  const updTick = async () => {
+    if (updBusy || ha?.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    updBusy = true;
+    try {
+      if (upd.run) {
+        // Lauf wurde unterbrochen (Rechner neu gestartet): erst auswerten, wenn alles wieder da ist
+        if (process.uptime() > 240 || Date.now() - upd.run.at > 60 * 60e3) {
+          await updFinish();
+        }
+        return;
+      }
+      const due = upd.plans.filter(pl => pl.at <= Date.now());
+      if (due.length) {
+        await updRun(due);
+      }
+    } finally {
+      updBusy = false;
+    }
+  };
+  if (HA_MODE) {
+    setTimeout(() => {
+      updLoad().catch(() => null);
+      setInterval(() => updTick().catch(e => log('Update:', e?.message || e)), 60e3);
+      setInterval(() => updLoad().catch(() => null), 30 * 60e3); // Sicherheits-Updates auch melden, wenn niemand nachsieht
+    }, 45000);
+  }
   const presence = new Map<string, string[]>(); // wer welche Handys oben unter „Zu Hause“ sehen will (kommt mit ha-req)
   const peopleItems = (to: string): HaItem[] =>
     (presence.get(lc(to)) ?? [])
@@ -1179,8 +1627,9 @@ async function main() {
       });
       await haCall({type: 'call_service', domain: 'persistent_notification', service: 'create', service_data: {
         notification_id: 'thalixcrypt_trust_' + u,
-        title: 'thalixcrypt: Schlüssel geändert',
-        message: `Der Schlüssel von **${u}** hat sich geändert (neues Handy, App neu installiert – oder jemand gibt sich als ${u} aus). ` +
+        title: (await haLang()) === 'de' ? 'thalixcrypt: Schlüssel geändert' : 'thalixcrypt: key changed',
+        message: (await haLang()) !== 'de' ? `The key of **${u}** has changed (new phone, app reinstalled – or someone is pretending to be ${u}). ` +
+          `Until you approve it, your home accepts no commands from ${u}.\n\nApprove: Settings → Automations & scenes → Scripts → “thalixcrypt: ${u} wieder freigeben” → Run.` : `Der Schlüssel von **${u}** hat sich geändert (neues Handy, App neu installiert – oder jemand gibt sich als ${u} aus). ` +
           `Bis zur Freigabe nimmt das Zuhause keine Befehle von ${u} an.\n\nFreigeben: Einstellungen → Automationen & Szenen → Skripte → ` +
           `„thalixcrypt: ${u} wieder freigeben“ → Ausführen.`,
       }}).catch(() => {});
@@ -1192,9 +1641,9 @@ async function main() {
     writeJson('state.json', state);
     log(`Schlüssel von ${u} hat sich geändert – Befehle gesperrt bis zur Freigabe in Home Assistant.`);
     const msg = (text: string) => seal({t: 'msg', text, ts: Date.now()} as any);
-    await t.rawSend(u, rid(), msg(
+    await t.rawSend(u, rid(), msg(trText(
       `Dein Schlüssel hat sich geändert (neues Handy oder App neu installiert?). Zur Sicherheit nehme ich keine Befehle mehr von dir an, ` +
-      `bis jemand das in Home Assistant freigibt: Einstellungen → Automationen & Szenen → Skripte → „thalixcrypt: ${u} wieder freigeben“ → Ausführen.`), true).catch(() => {});
+      `bis jemand das in Home Assistant freigibt: Einstellungen → Automationen & Szenen → Skripte → „thalixcrypt: ${u} wieder freigeben“ → Ausführen.`, userLang(u))), true).catch(() => {});
     for (const o of ALLOWED) {
       if (o !== u && contacts.has(o)) {
         await send(o, `Achtung: Der Schlüssel von ${u} hat sich geändert. Bis zur Freigabe in Home Assistant nehme ich von ${u} keine Befehle an. ` +
@@ -1299,6 +1748,686 @@ async function main() {
     await sendState(to);
   };
 
+  // ---------- Namen, Räume, neu verbinden (24.12., Entwurf docs/entwuerfe/namen-raeume.png): nur der Verwalter ändert, die Familie liest
+  type EditFile = {order: string[]; mute: string[]; out?: string};
+  const edit: EditFile = readJson<EditFile>('edit.json') ?? {order: [], mute: []};
+  const saveEdit = () => writeJson('edit.json', edit);
+  const editWatchers = new Map<string, number>();
+  let editFix: EditView['fix'];
+  let editErr = '';
+  const EDIT_G = new Set(['switch', 'media', 'opening', 'climate', 'cover', 'lock']);
+  const editItems = () => (lastState?.items ?? []).filter(i => EDIT_G.has(i.g) && i.k !== 'weather' && /^[a-z_]+\.[a-z0-9_]+$/.test(i.id));
+  const areaOfEnt = (id: string): string => {
+    const e = reg.e.find((x: any) => x.entity_id === id);
+    return e?.area_id || (e?.device_id && reg.d.find((d: any) => d.id === e.device_id)?.area_id) || '';
+  };
+  const editView = async (): Promise<EditView> => {
+    if (Date.now() - reg.at > 60e3) {
+      await loadReg().catch(() => {});
+    }
+    const items = editItems();
+    const count = new Map<string, number>();
+    const noroom: {id: string; n: string}[] = [];
+    for (const i of items) {
+      const a = areaOfEnt(i.id);
+      if (a) {
+        count.set(a, (count.get(a) ?? 0) + 1);
+      } else {
+        noroom.push({id: i.id, n: i.n});
+      }
+    }
+    const rooms = orderRooms((reg.a as any[]).map(a => ({id: String(a.area_id), n: String(a.name), c: count.get(a.area_id) ?? 0})), edit.order);
+    const entries = (await haCall({type: 'config_entries/get'}).catch(() => [])) as any[];
+    const flows = (await haCall({type: 'config_entries/flow/progress'}).catch(() => [])) as any[];
+    const reauth = new Set(flows.filter(f => f?.context?.source === 'reauth' && f.context.entry_id).map(f => String(f.context.entry_id)));
+    const src = (entry?: string) => {
+      const en = entries.find(e => e.entry_id === entry);
+      return String(en?.title || en?.domain || '').slice(0, 40);
+    };
+    // antwortet nicht / neues Passwort: alle Geräte der App (auch FRITZ!Box, Pi-hole), nicht nur die mit Raum
+    const shownAll = (lastState?.items ?? []).filter(i => /^[a-z_]+\.[a-z0-9_]+$/.test(i.id));
+    const all = [...shownAll, ...downCandidates(raw, reg.e).filter(c => !shownAll.some(i => i.id === c.id))];
+    const down: EditView['down'] = findDown(all, raw, reg.e, Date.now()).map(d => ({
+      id: d.id, n: d.n, since: d.since, src: src(d.entry), ...(d.entry ? {entry: d.entry} : {}), ...(d.entry && reauth.has(d.entry) ? {re: true as const} : {}),
+    }));
+    // Home Assistant will ein neues Passwort, die Geräte melden sich aber noch – trotzdem zeigen
+    for (const en of reauth) {
+      if (!down.some(d => d.entry === en)) {
+        const e = reg.e.find((x: any) => x.config_entry_id === en && all.some(i => i.id === x.entity_id));
+        if (e) {
+          down.push({id: e.entity_id, n: all.find(i => i.id === e.entity_id)!.n, since: Date.now(), src: src(en), entry: en, re: true});
+        }
+      }
+    }
+    // kein Zigbee eingerichtet (weder ZHA noch Zigbee2MQTT) → „Gerät hinzufügen“ sagt, dass ein Stick fehlt
+    const nozha = !entries.some(e => e.domain === 'zha') && !(reg.d as any[]).some(d => JSON.stringify(d.identifiers || []).includes('zigbee2mqtt'));
+    return {rooms, down, mute: edit.mute, noroom: noroom.slice(0, 60), ...(nozha ? {nozha: true as const} : {}), out: outCfg, outs: outCandidates([...raw.values()], reg.e, reg.d), ...(editFix ? {fix: editFix} : {}), ...(editErr ? {err: editErr} : {}), at: Date.now()};
+  };
+  const editSend = async (to: string) => t.send(to, rid(), seal({t: 'ha-edit-st', v: await editView()}), false).catch(() => null);
+  const editPush = async () => {
+    for (const [u, until] of [...editWatchers]) {
+      if (until < Date.now()) {
+        editWatchers.delete(u);
+      } else {
+        await editSend(u);
+      }
+    }
+  };
+  const editHandle = async (from: string, to: string, r: EditReq) => {
+    if (r.a === 'req') {
+      return;
+    }
+    if (from !== ADMIN) {
+      editErr = 'Ändern darf nur der Verwalter des Zuhauses.';
+      return;
+    }
+    editErr = '';
+    if (r.a === 'out') {
+      outCfg = r.id;
+      edit.out = r.id;
+      saveEdit();
+      log(`Außenfühler: ${r.id} von ${from}`);
+      lastState = null; // gleich neu bauen
+      await sendState(to);
+      return;
+    }
+    if (r.a === 'name') {
+      let area = r.area;
+      if (r.newArea) {
+        const a = await haCall({type: 'config/area_registry/create', name: r.newArea}).catch(() => null);
+        area = a?.area_id || (reg.a as any[]).find(x => String(x.name).toLowerCase() === r.newArea!.toLowerCase())?.area_id;
+      }
+      const e = reg.e.find((x: any) => x.entity_id === r.id);
+      if (e?.device_id && area) {
+        await haCall({type: 'config/device_registry/update', device_id: e.device_id, area_id: area});
+      }
+      // Gerät mit Raum: Entität folgt dem Gerät (eigener Raum der Entität weg); ohne Gerät bekommt die Entität den Raum
+      await haCall({type: 'config/entity_registry/update', entity_id: r.id, name: r.n, ...(area ? {area_id: e?.device_id ? null : area} : {})});
+      if (typeof r.mute === 'boolean') {
+        edit.mute = r.mute ? [...new Set([...edit.mute, r.id])] : edit.mute.filter(x => x !== r.id);
+        saveEdit();
+      }
+      reg.at = 0;
+      log(`Gerät umbenannt: ${r.id} → ${r.n}${area ? ' · ' + area : ''}`);
+      await sendState(to);
+    } else if (r.a === 'room') {
+      if (r.op === 'add') {
+        await haCall({type: 'config/area_registry/create', name: r.n});
+      } else if (r.op === 'ren') {
+        await haCall({type: 'config/area_registry/update', area_id: r.id, name: r.n});
+      } else {
+        const used = editItems().some(i => areaOfEnt(i.id) === r.id);
+        if (used) {
+          editErr = 'Im Raum sind noch Geräte – erst umziehen.';
+          return;
+        }
+        await haCall({type: 'config/area_registry/delete', area_id: r.id});
+        edit.order = edit.order.filter(x => x !== r.id);
+        saveEdit();
+      }
+      reg.at = 0;
+      log(`Raum ${r.op}: ${'id' in r ? r.id : ''} ${'n' in r ? r.n : ''}`);
+      await sendState(to);
+    } else if (r.a === 'order') {
+      edit.order = r.ids;
+      saveEdit();
+    } else if (r.a === 'mute') {
+      edit.mute = r.on ? [...new Set([...edit.mute, ...r.ids])] : edit.mute.filter(x => !r.ids.includes(x));
+      saveEdit();
+    } else if (r.a === 'fix') {
+      if (editFix?.st === 'busy' && Date.now() - editFix.at < 60e3) {
+        return;
+      }
+      const entry = reg.e.find((x: any) => x.entity_id === r.id)?.config_entry_id;
+      if (!entry) {
+        editErr = 'Zu diesem Gerät gibt es in Home Assistant keine Anbindung zum Neuladen.';
+        return;
+      }
+      const fn = String(raw.get(r.id)?.attributes?.friendly_name || '').slice(0, 40);
+      editFix = {id: r.id, ...(fn ? {n: fn} : {}), st: 'busy', at: Date.now()};
+      log(`Neu verbinden: ${r.id}`);
+      (async () => {
+        await haRest('POST', `/config/config_entries/entry/${entry}/reload`).catch(() => null);
+        // Home Assistant braucht nach dem Neuladen etwas, bis die Geräte wieder antworten
+        let up = false;
+        for (let i = 0; i < 6 && !up; i++) {
+          await new Promise(res => setTimeout(res, 5000));
+          const s = ((await haCall({type: 'get_states'}).catch(() => [])) as any[]).find(x => x.entity_id === r.id);
+          up = !!s && s.state !== 'unavailable';
+          if (s) {
+            raw.set(r.id, s);
+          }
+        }
+        editFix = {id: r.id, ...(fn ? {n: fn} : {}), st: up ? 'ok' : 'down', at: Date.now()};
+        log(`Neu verbinden ${r.id}: ${up ? 'antwortet wieder' : 'antwortet weiter nicht'}`);
+        await editPush();
+        if (up) {
+          await sendState(to);
+        }
+      })().catch(e => log('Neu verbinden:', e?.message || e));
+    }
+  };
+
+  // ---------- Zeitpläne + Tasten-Regeln (24.12., Entwurf docs/entwuerfe/regeln.png): jede Regel = eine Automation „thalixcrypt: …“ in Home Assistant
+  type AutoFile = {sch: AutoView['sch']; btn: AutoView['btn']};
+  const autos: AutoFile = readJson<AutoFile>('autos.json') ?? {sch: [], btn: []};
+  const autoWatchers = new Map<string, number>();
+  const autoLearn: {till: number; got?: NonNullable<AutoView['learn']>['got']} = {till: 0};
+  let autoErr = '';
+  let autoSynced = false;
+  const autoView = (): AutoView => ({
+    sch: autos.sch, btn: autos.btn, at: Date.now(), ha: haAutos([...raw.values()]),
+    ...(Date.now() < autoLearn.till || autoLearn.got ? {learn: {left: Math.max(0, Math.round((autoLearn.till - Date.now()) / 1000)), ...(autoLearn.got ? {got: autoLearn.got} : {})}} : {}),
+    ...(autoErr ? {err: autoErr} : {}),
+  });
+  const autoPush = async () => {
+    for (const [u, until] of [...autoWatchers]) {
+      if (until < Date.now()) {
+        autoWatchers.delete(u);
+      } else {
+        await t.send(u, rid(), seal({t: 'ha-auto-st', v: autoView()}), false).catch(() => null);
+      }
+    }
+  };
+  // „Alle Lichter aus“: Lampen + Schalter, die die App unter Licht zeigt
+  const autoLights = () => (lastState?.items ?? []).filter(i => i.k === 'light' || (i.k === 'switch' && /licht|lampe|light|lamp/i.test(i.n))).map(i => i.id);
+  // Automation in Home Assistant anlegen/ersetzen bzw. löschen; Fehler bleiben als Hinweis in der App stehen
+  const autoWrite = async (id: string, cfg: any | null) => {
+    const r = cfg ? await haRest('POST', '/config/automation/config/' + autoId(id), cfg) : await haRest('DELETE', '/config/automation/config/' + autoId(id));
+    if (r && r.result !== 'ok' && cfg) {
+      throw new Error(String(r.message || 'Home Assistant hat die Regel nicht angenommen'));
+    }
+  };
+  const autoApply = async (id: string) => {
+    const s = autos.sch.find(x => x.id === id);
+    const b = autos.btn.find(x => x.id === id);
+    const cfg = s ? (s.en ? schedAutomation(s) : null) : b ? (b.en ? btnAutomation(b, autoLights()) : null) : null;
+    await autoWrite(id, cfg);
+  };
+  const autoSync = async () => { // nach dem Start einmal: alles, was eingeschaltet ist, in Home Assistant sicherstellen
+    autoSynced = true;
+    for (const x of [...autos.sch, ...autos.btn]) {
+      await autoApply(x.id).catch(e => log('Regel', x.id, e?.message || e));
+    }
+  };
+  const autoHandle = async (from: string, r: AutoReq) => {
+    autoErr = '';
+    if (!autoSynced && ha) {
+      await autoSync();
+    }
+    if (r.a === 'haon') { // Regel aus Home Assistant nur an/aus (Punkt 6) – unsere eigenen laufen über „en“
+      if (from !== ADMIN) { // 25.12. (Sicherheitsprüfung): fremde HA-Automationen (Selbstheilung …) schaltet nur der Verwalter
+        autoErr = 'Regeln aus Home Assistant schaltet nur der Verwalter.';
+        log(`Regel aus Home Assistant ${r.id}: abgelehnt (${from} ist nicht Verwalter)`);
+        return;
+      }
+      if (!haAutos([...raw.values()]).some(a => a.id === r.id)) {
+        return;
+      }
+      await haCall({type: 'call_service', domain: 'automation', service: r.on ? 'turn_on' : 'turn_off', service_data: {entity_id: r.id}}).catch(e => {
+        autoErr = 'Home Assistant: ' + (e?.message || e);
+      });
+      log(`Regel aus Home Assistant ${r.id} ${r.on ? 'an' : 'aus'} von ${from}`);
+      await sleep(800);
+      return;
+    }
+    if (r.a === 'learn') {
+      autoLearn.till = Date.now() + AUTO_LEARN_S * 1000;
+      autoLearn.got = undefined;
+      setTimeout(() => autoPush().catch(() => {}), AUTO_LEARN_S * 1000 + 500);
+    } else if (r.a === 'stop') {
+      autoLearn.till = 0;
+      autoLearn.got = undefined;
+    } else if (r.a === 'sch' || r.a === 'btn') {
+      const list: any[] = r.a === 'sch' ? autos.sch : autos.btn;
+      const x: any = r.a === 'sch' ? r.s : r.b;
+      // Prüfung 25.12.: nur Geräte, die auch die App zeigt (sonst ließe sich z. B. ein versteckter Schalter täglich schalten)
+      const ent: string | undefined = r.a === 'sch' ? r.s.ent : r.b.act.k === 'toggle' ? r.b.act.ent : undefined;
+      if (ent && !(lastState?.items ?? []).some(i => i.id === ent)) {
+        autoErr = 'Dieses Gerät kennt die App nicht.';
+        return;
+      }
+      if (r.a === 'btn') { // 31.12.: Name der Taste immer aus Home Assistant, nicht aus der Nachricht
+        if (!reg.at) {
+          await loadReg();
+        }
+        const dev = reg.d.find((y: any) => y.id === r.b.dev);
+        if (!dev) {
+          autoErr = 'Dieses Gerät kennt die App nicht.';
+          return;
+        }
+        x.dn = String(dev.name_by_user || dev.name || 'Taste').slice(0, 40);
+      }
+      const i = list.findIndex(y => y.id === x.id);
+      if (i < 0 && autos.sch.length + autos.btn.length >= AUTO_MAX) {
+        autoErr = 'Höchstens ' + AUTO_MAX + ' Regeln.';
+        return;
+      }
+      if (i >= 0 && (list[i].u ?? 0) >= x.u) {
+        return; // schon da (Wiederholung der App)
+      }
+      if (i >= 0) {
+        list[i] = x;
+      } else {
+        list.push(x);
+      }
+      if (r.a === 'btn') {
+        autoLearn.till = 0;
+        autoLearn.got = undefined;
+      }
+      writeJson('autos.json', autos);
+      log(`Regel von ${from}: ${r.a === 'sch' ? 'Zeitplan ' + r.s.ent : 'Taste ' + r.b.dn + ' ' + r.b.sub + ' ' + r.b.type}`);
+      await autoApply(x.id).catch(e => {
+        autoErr = 'Home Assistant: ' + (e?.message || e);
+      });
+    } else if (r.a === 'del' || r.a === 'en') {
+      const all: any[] = [...autos.sch, ...autos.btn];
+      const x = all.find(y => y.id === r.id);
+      if (!x) {
+        return;
+      }
+      if (r.a === 'del') {
+        autos.sch = autos.sch.filter(y => y.id !== r.id);
+        autos.btn = autos.btn.filter(y => y.id !== r.id);
+        await autoWrite(r.id, null).catch(() => {});
+      } else {
+        x.en = r.en;
+        x.u = Date.now();
+        await autoApply(r.id).catch(e => {
+          autoErr = 'Home Assistant: ' + (e?.message || e);
+        });
+      }
+      writeJson('autos.json', autos);
+      log(`Regel ${r.a === 'del' ? 'gelöscht' : r.en ? 'an' : 'aus'} von ${from}`);
+    }
+  };
+  // Knopfdruck während des Anlernens: Gerät + seine Auslöser holen, gedrückte Taste vermuten
+  const autoZha = async (d: any) => {
+    if (Date.now() > autoLearn.till || !d?.device_id || autoLearn.got) {
+      return;
+    }
+    if (!reg.at) {
+      await loadReg();
+    }
+    const dev = reg.d.find((x: any) => x.id === d.device_id);
+    const list = ((await haCall({type: 'device_automation/trigger/list', device_id: d.device_id}).catch(() => [])) as any[])
+      .filter(x => x && typeof x.type === 'string' && typeof x.subtype === 'string')
+      .map(x => ({type: x.type, sub: x.subtype})) as BtnTrig[];
+    const guess = guessTrig(d, list);
+    autoLearn.got = {dev: String(d.device_id), dn: String(dev?.name_by_user || dev?.name || 'Taste'), trig: list, ...(guess ? {guess} : {})};
+    autoLearn.till = 0;
+    log(`Taste angelernt: ${autoLearn.got.dn} (${list.length} Auslöser, ${d.command}/${d.endpoint_id ?? '-'} → ${guess ? guess.sub + ' ' + guess.type : '?'})`);
+    await autoPush();
+  };
+
+  // ---------- Geräte direkt in der App einrichten (23.12., Entwürfe docs/entwuerfe/geraet-koppeln.png + geraet-anmelden.png)
+  // 1) Funk-Geräte: Kopplungsmodus von ZHA einschalten, neue Geräte im Geräte-Register erkennen, Name/Raum/Art setzen.
+  const zb: {till: number; base: Set<string> | null; devs: Map<string, ZbDev>; noZha: boolean; timer: ReturnType<typeof setInterval> | null} = {till: 0, base: null, devs: new Map(), noZha: false, timer: null};
+  const zbWatchers = new Map<string, number>(); // wer die Koppel-Seite offen hat (bis wann Änderungen schicken)
+  const zbIsZha = (d: any) => (d.identifiers || []).some((x: any) => Array.isArray(x) && x[0] === 'zha');
+  const zbView = (): ZbView => ({
+    on: Date.now() < zb.till, till: zb.till, left: Math.max(0, Math.round((zb.till - Date.now()) / 1000)), devs: [...zb.devs.values()].slice(-20),
+    areas: (reg.a || []).map((a: any) => ({id: String(a.area_id), n: String(a.name)})),
+    ...(zb.noZha ? {err: 'nozha' as const} : {}),
+  });
+  const zbPush = async () => {
+    for (const [u, until] of [...zbWatchers]) {
+      if (until < Date.now()) {
+        zbWatchers.delete(u);
+      } else {
+        await t.send(u, rid(), seal({t: 'ha-zb-st', v: zbView()}), false).catch(() => null);
+      }
+    }
+  };
+  // Entität gehört zu einem gerade gekoppelten Gerät → „angekommen“ für den Test in der App
+  const zbHit = (entityOrDevice: string, isDevice = false) => {
+    if (!zb.devs.size) {
+      return;
+    }
+    const dev = isDevice ? entityOrDevice : reg.e.find((e: any) => e.entity_id === entityOrDevice)?.device_id;
+    const d = dev ? zb.devs.get(dev) : undefined;
+    if (d && Date.now() - (d.hit ?? 0) > 1500) {
+      zb.devs.set(d.id, {...d, hit: Date.now()});
+      zbPush().catch(() => {});
+    }
+  };
+  const zbScan = async () => {
+    await loadReg();
+    const states = new Map(((await haCall({type: 'get_states'}).catch(() => [])) as any[]).map(x => [x.entity_id, x.state]));
+    let changed = false;
+    for (const d of reg.d.filter(zbIsZha)) {
+      if (zb.base?.has(d.id)) {
+        continue;
+      }
+      const ents = reg.e.filter((e: any) => e.device_id === d.id && !e.disabled_by);
+      const {kind, ent} = zbKindOf(ents);
+      const batE = ents.find((e: any) => e.entity_id.startsWith('sensor.') && (e.device_class || e.original_device_class) === 'battery');
+      const bat = batE ? Number(states.get(batE.entity_id)) : NaN;
+      const old = zb.devs.get(d.id);
+      const nd: ZbDev = {
+        id: d.id, n: (d.name_by_user || d.name || d.model || 'Gerät').slice(0, 40), model: String(d.model || '').slice(0, 50), kind: old?.set ? old.kind : kind, at: old?.at ?? Date.now(),
+        ...(d.manufacturer ? {maker: String(d.manufacturer).slice(0, 40)} : {}),
+        ...(Number.isFinite(bat) ? {bat} : {}),
+        ...(d.area_id ? {area: String(d.area_id)} : {}),
+        ...(ent ? {ent} : {}),
+        ...(old?.hit ? {hit: old.hit} : {}),
+        ...(old?.set ? {set: true as const} : {}),
+      };
+      if (JSON.stringify(nd) !== JSON.stringify(old)) {
+        if (!old) {
+          log(`Funk-Gerät gefunden: ${nd.maker || ''} ${nd.model} (${nd.kind})`);
+        }
+        zb.devs.set(d.id, nd);
+        changed = true;
+      }
+    }
+    return changed;
+  };
+  const zbStart = async () => {
+    const entries = (await haCall({type: 'config_entries/get'}).catch(() => [])) as any[];
+    zb.noZha = !entries.some(e => e.domain === 'zha' && e.state === 'loaded');
+    if (zb.noZha) {
+      log('Koppeln: Home Assistant hat kein Zigbee (ZHA).');
+      return;
+    }
+    await loadReg();
+    if (Date.now() > zb.till) {
+      zb.base = new Set(reg.d.filter(zbIsZha).map((d: any) => d.id)); // was schon da war, gilt nicht als neu
+      zb.devs.clear(); // neue Kopplung: nur, was jetzt dazukommt
+    }
+    await haCall({type: 'zha/devices/permit', duration: ZB_PAIR_S});
+    zb.till = Date.now() + ZB_PAIR_S * 1000;
+    log(`Koppeln: Home Assistant nimmt ${ZB_PAIR_S} s lang neue Funk-Geräte an.`);
+    if (!zb.timer) {
+      // alle 3 s nachsehen; nach dem Ende der Kopplung noch 2 Min. (das Einlesen des Geräts dauert manchmal länger)
+      zb.timer = setInterval(() => {
+        if (Date.now() > zb.till + 120e3) {
+          clearInterval(zb.timer!);
+          zb.timer = null;
+        }
+        zbScan().then(ch => ch && zbPush()).catch(() => {});
+      }, 3000);
+    }
+  };
+  const zbStop = async () => {
+    if (Date.now() < zb.till) {
+      await haCall({type: 'zha/devices/permit', duration: 0}).catch(() => null);
+      zb.till = Date.now();
+      log('Koppeln beendet.');
+    }
+  };
+  const slug = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
+  const zbSet = async (r0: Extract<ZbReq, {a: 'set'}>, from: string) => {
+    const d = zb.devs.get(r0.id);
+    if (!d) {
+      return;
+    }
+    // 31.12.: ist die Art einmal festgelegt, ändert sie nur noch der Verwalter (sonst zählt eine Tür still nicht mehr für die Alarmanlage)
+    const r = d.set && from !== ADMIN ? {...r0, k: undefined} : r0;
+    let area = r.area;
+    if (r.newArea) {
+      const a = await haCall({type: 'config/area_registry/create', name: r.newArea}).catch(() => null);
+      area = a?.area_id || area;
+    }
+    await haCall({type: 'config/device_registry/update', device_id: r.id, name_by_user: r.n, ...(area ? {area_id: area} : {})});
+    let ent = d.ent;
+    if (ent) {
+      // Haupt-Entität bekommt den Namen und eine lesbare Kennung (binary_sensor.haustur), Kontakte die gewählte Art
+      const want = ent.split('.')[0] + '.' + slug(r.n);
+      const free = want !== ent && slug(r.n) && !reg.e.some((e: any) => e.entity_id === want);
+      const dc = r.k ? ZB_DEVICE_CLASS[r.k] : undefined;
+      const res = await haCall({type: 'config/entity_registry/update', entity_id: ent, name: r.n, ...(free ? {new_entity_id: want} : {}), ...(dc ? {device_class: dc} : {})}).catch(() => null);
+      ent = res?.entity_entry?.entity_id || (free && res ? want : ent);
+    }
+    zb.devs.set(r.id, {...d, n: r.n, kind: r.k ?? d.kind, set: true, ...(area ? {area} : {}), ...(ent ? {ent} : {})});
+    await loadReg();
+    log(`Funk-Gerät eingerichtet: ${r.n}${area ? ' · ' + area : ''}${r.k ? ' · ' + r.k : ''}`);
+  };
+
+  // 2) Geräte mit Anmeldung: Home Assistant beschreibt jedes Einrichtungs-Formular selbst – das Add-on reicht es an die App
+  // weiter und die Eingaben zurück. Passwörter stehen nie im Protokoll und werden nicht gespeichert.
+  type FlowRun = {key: string; domain: string; id?: string; host?: string; fields: FlowField[]; view: FlowView; l: string; q: number; ext?: {till: number; n: number; ids: string[]}; entry?: string};
+  const DOM_START = new Map([['zha', 'Zigbee-Stick']]); // „dom:<Integration>“ = ohne Gerätesuche neu einrichten (Punkt 6)
+  const flowRuns = new Map<string, FlowRun>(); // je Nutzer|Gerät
+  // Hersteller-Anmeldung über deren Webseite/App – geht nur in Home Assistant selbst (Entwurf Bild 4)
+  const FLOW_EXT = new Set(['tuya', 'google_assistant', 'nest', 'spotify', 'netatmo', 'smartthings', 'ring', 'alexa_devices', 'xiaomi_miio', 'tesla_fleet']);
+  const trCache = new Map<string, {at: number; r: Record<string, string>}>();
+  const flowTr = async (domain: string, l: string) => {
+    const k = domain + '|' + l;
+    const c = trCache.get(k);
+    if (c && Date.now() - c.at < 3600e3) {
+      return c.r;
+    }
+    const r = (await haCall({type: 'frontend/get_translations', language: l, category: 'config', integration: [domain]}).catch(() => null))?.resources ?? {};
+    trCache.set(k, {at: Date.now(), r});
+    return r as Record<string, string>;
+  };
+  const extUrl = (domain: string) => `https://my.home-assistant.io/redirect/config_flow_start/?domain=${domain}`;
+  const flowSend = (to: string, v: FlowView) => t.send(to, rid(), seal({t: 'ha-flow-st', v: {...v, q: flowRuns.get(to + '|' + v.key)?.q ?? 0}}), false).catch(() => null);
+  // Antwort von Home Assistant → Ansicht für die App
+  const flowShow = async (run: FlowRun, r: any): Promise<FlowView> => {
+    const tr0 = await flowTr(run.domain, run.l);
+    const tr = (k: string) => tr0[`component.${run.domain}.config.${k}`];
+    const base = {key: run.key, title: run.view.title, d: run.domain, at: Date.now()};
+    if (r?.type === 'form') {
+      run.id = r.flow_id || run.id;
+      const step = String(r.step_id || '');
+      const fields = flowFields(r.data_schema || [], k => tr(`step.${step}.${k}`));
+      if (!fields) {
+        return {...base, fields: [], ext: extUrl(run.domain), desc: 'Dieses Gerät lässt sich nur in Home Assistant fertig einrichten.'};
+      }
+      // bekannte Adresse vorausfüllen, aber nicht abschicken – der Nutzer sieht, was passiert
+      for (const f of fields) {
+        if (run.host && f.def === undefined && (f.n === 'host' || f.n === 'url') && !f.sec) {
+          f.def = run.host;
+        }
+      }
+      run.fields = fields;
+      const errs = Object.entries(r.errors || {}).map(([, code]) => tr(`error.${code}`) || String(code));
+      const ph = r.description_placeholders || {};
+      const img = Object.values(ph).find(v => typeof v === 'string' && v.startsWith('data:image/')) as string | undefined;
+      return {
+        ...base, step, fields,
+        ...(tr(`step.${step}.title`) ? {title: tr(`step.${step}.title`)!.slice(0, 60)} : {}),
+        ...(flowText(tr(`step.${step}.description`), ph) ? {desc: flowText(tr(`step.${step}.description`), ph)} : {}),
+        ...(errs.length ? {err: errs.join(' ')} : {}),
+        ...(img ? {img} : {}),
+      };
+    }
+    if (r?.type === 'menu') {
+      run.id = r.flow_id || run.id;
+      const step = String(r.step_id || '');
+      const opts = (Array.isArray(r.menu_options) ? r.menu_options.map((o: string) => [o, o]) : Object.entries(r.menu_options || {})).map(([v, lab]: any) => ({v: String(v), l: tr(`step.${step}.menu_options.${v}`) || String(lab)}));
+      run.fields = [{n: 'next_step_id', l: tr(`step.${step}.title`) || 'Auswahl', t: 'sel', req: true, opts}];
+      return {...base, step, menu: true, fields: run.fields, ...(flowText(tr(`step.${step}.description`), r.description_placeholders) ? {desc: flowText(tr(`step.${step}.description`), r.description_placeholders)} : {})};
+    }
+    if (r?.type === 'create_entry') {
+      run.entry = typeof r.result?.entry_id === 'string' ? r.result.entry_id : undefined;
+      return {...base, fields: [], done: 'ok', m: String(r.title || run.view.title).slice(0, 60)};
+    }
+    if (r?.type === 'abort') {
+      const reason = String(r.reason || '');
+      if (reason === 'reauth_successful') {
+        return {...base, fields: [], done: 'ok', m: run.view.title};
+      }
+      if (['already_configured', 'single_instance_allowed', 'already_in_progress'].includes(reason)) {
+        return {...base, fields: [], done: 'ok', m: tr(`abort.${reason}`) || 'Ist schon eingerichtet.'};
+      }
+      return {...base, fields: [], done: 'abort', m: tr(`abort.${reason}`) || reason || 'Abgebrochen'};
+    }
+    if (r?.type && ['external', 'progress', 'show_progress'].includes(r.type)) {
+      return {...base, fields: [], ext: extUrl(run.domain), desc: 'Dieser Schritt läuft über die Webseite des Herstellers.'};
+    }
+    // Fehler von Home Assistant (z. B. Pflichtfeld fehlt): Formular bleibt, Meldung dazu
+    return {...run.view, at: Date.now(), busy: undefined, err: String(r?.message || 'Home Assistant hat nicht geantwortet.').slice(0, 300)};
+  };
+  // Hersteller-Anmeldung in Home Assistant: fertig, sobald es dort einen neuen Eintrag dieser Integration gibt (max. 15 Min.)
+  const flowExtWatch = (to: string, run: FlowRun) => {
+    const iv = setInterval(async () => {
+      if (!run.ext || Date.now() > run.ext.till || flowRuns.get(to + '|' + run.key) !== run) {
+        clearInterval(iv);
+        return;
+      }
+      const list = ((await haCall({type: 'config_entries/get'}).catch(() => [])) as any[]).filter(e => e.domain === run.domain);
+      if (list.length > run.ext.n) {
+        clearInterval(iv);
+        run.entry = list.find(e => !run.ext!.ids.includes(e.entry_id))?.entry_id;
+        run.ext = undefined;
+        run.view = {...run.view, done: 'ok', m: run.view.title, busy: undefined, at: Date.now()};
+        loadReg().catch(() => {});
+        log(`Einrichtung ${run.domain} in Home Assistant abgeschlossen.`);
+        await flowSend(to, run.view);
+        await sendState(to);
+        flowNew(to, run);
+      }
+    }, 10e3);
+  };
+  const extStart = async (run: FlowRun) => {
+    const list = ((await haCall({type: 'config_entries/get'}).catch(() => [])) as any[]).filter(e => e.domain === run.domain);
+    run.ext = {till: Date.now() + 15 * 60e3, n: list.length, ids: list.map(e => e.entry_id)};
+  };
+  // Nach dem Einrichten: neue Geräte dieser Anbindung an die App (Punkt 6: gleich „Name & Raum“); Entitäten kommen oft erst nach Sekunden
+  const flowNew = (to: string, run: FlowRun) => {
+    if (!run.entry) {
+      return;
+    }
+    for (const ms of [6e3, 25e3]) {
+      setTimeout(async () => {
+        if (flowRuns.get(to + '|' + run.key) !== run) {
+          return;
+        }
+        await loadReg().catch(() => {});
+        const ents = reg.e.filter((e: any) => e.config_entry_id === run.entry);
+        const seen = new Set<string>();
+        const list: {id: string; n: string}[] = [];
+        for (const c of downCandidates(raw, ents)) {
+          const dev = ents.find((e: any) => e.entity_id === c.id)?.device_id || c.id;
+          if (!seen.has(dev)) {
+            seen.add(dev);
+            list.push(c);
+          }
+        }
+        if (list.length && JSON.stringify(list) !== JSON.stringify(run.view.new ?? [])) {
+          run.view = {...run.view, new: list.slice(0, 30), at: Date.now()};
+          await flowSend(to, run.view);
+        }
+      }, ms);
+    }
+  };
+  const flowHandle = async (to: string, r: FlowReq) => {
+    const k = to + '|' + r.key;
+    let run = flowRuns.get(k);
+    if (r.a === 'req') {
+      if (run) {
+        await flowSend(to, run.view);
+      }
+      return;
+    }
+    if (r.a === 'stop') {
+      if (run?.id && !run.view.done && !run.view.ext) {
+        await haRest('DELETE', '/config/config_entries/flow/' + run.id).catch(() => {});
+      }
+      flowRuns.delete(k);
+      return;
+    }
+    if (r.a === 'start') {
+      if (run?.id && !run.view.done) {
+        await haRest('DELETE', '/config/config_entries/flow/' + run.id).catch(() => {});
+      }
+      // „Neu anmelden“ (24.12.): Home Assistant hat für eine Anbindung schon eine Passwort-Abfrage (Reauth) offen
+      if (r.key.startsWith('re:')) {
+        const entry = r.key.slice(3);
+        const fl = ((await haCall({type: 'config_entries/flow/progress'}).catch(() => [])) as any[]).find(x => x?.context?.source === 'reauth' && x.context.entry_id === entry);
+        const en = ((await haCall({type: 'config_entries/get'}).catch(() => [])) as any[]).find(x => x.entry_id === entry);
+        const title = String(en?.title || en?.domain || '?').slice(0, 60);
+        if (!fl) {
+          await flowSend(to, {key: r.key, title, fields: [], done: 'abort', m: 'Home Assistant fragt gerade nicht nach einem Passwort – bitte „Neu verbinden“ versuchen.', at: Date.now()});
+          return;
+        }
+        run = {key: r.key, domain: String(fl.handler), fields: [], l: r.l || 'de', q: 0, view: {key: r.key, title, fields: [], busy: true, at: Date.now()}};
+        flowRuns.set(k, run);
+        await flowSend(to, run.view);
+        run.view = await flowShow(run, await haRest('GET', '/config/config_entries/flow/' + fl.flow_id));
+        await flowSend(to, run.view);
+        log(`Neu anmelden ${run.domain} für ${to}: Schritt ${run.view.step || '?'}`);
+        return;
+      }
+      // Zigbee-Stick einrichten ohne Gerätesuche (Punkt 6)
+      if (r.key.startsWith('dom:')) {
+        const dom = r.key.slice(4);
+        const title = DOM_START.get(dom);
+        if (!title) {
+          await flowSend(to, {key: r.key, title: '?', fields: [], done: 'abort', m: 'Abgebrochen', at: Date.now()});
+          return;
+        }
+        run = {key: r.key, domain: dom, fields: [], l: r.l || 'de', q: 0, view: {key: r.key, title, d: dom, fields: [], busy: true, at: Date.now()}};
+        flowRuns.set(k, run);
+        await flowSend(to, run.view);
+        run.view = await flowShow(run, await haRest('POST', '/config/config_entries/flow', {handler: dom, show_advanced_options: false}));
+        if (run.view.ext) {
+          await extStart(run);
+          flowExtWatch(to, run);
+        }
+        log(`Einrichtung ${dom} für ${to}: ${run.view.done || 'Schritt ' + (run.view.step || '?')}`);
+        await flowSend(to, run.view);
+        if (run.view.done === 'ok') {
+          flowNew(to, run);
+          await sendState(to);
+        }
+        return;
+      }
+      const f = lastScan.find(x => x.key === r.key);
+      if (!f?.domain) {
+        await flowSend(to, {key: r.key, title: f?.n || '?', fields: [], done: 'abort', m: 'Gerät nicht mehr in der Liste – bitte neu suchen.', at: Date.now()});
+        return;
+      }
+      run = {key: r.key, domain: f.domain, host: f.host, fields: [], l: r.l || 'de', q: 0, view: {key: r.key, title: f.n, fields: [], busy: true, at: Date.now()}};
+      flowRuns.set(k, run);
+      await flowSend(to, run.view);
+      if (FLOW_EXT.has(f.domain)) {
+        await extStart(run);
+        run.view = {key: r.key, title: f.n, d: f.domain, fields: [], ext: extUrl(f.domain), at: Date.now()};
+        flowExtWatch(to, run);
+      } else {
+        // von Home Assistant schon entdeckt → dort weitermachen, sonst neu starten
+        const res = f.flowId
+          ? await haRest('GET', '/config/config_entries/flow/' + f.flowId)
+          : await haRest('POST', '/config/config_entries/flow', {handler: f.domain, show_advanced_options: false});
+        run.view = await flowShow(run, res);
+        if (run.view.ext) {
+          await extStart(run);
+          flowExtWatch(to, run);
+        }
+      }
+      log(`Einrichtung ${f.domain} für ${to}: ${run.view.done || (run.view.ext ? 'in Home Assistant' : 'Schritt ' + (run.view.step || '?'))}`);
+    } else if (r.a === 'step') {
+      if (!run?.id || run.view.done) {
+        return;
+      }
+      run.q++;
+      run.view = {...run.view, busy: true, err: undefined, at: Date.now()};
+      await flowSend(to, run.view);
+      const res = await haRest('POST', '/config/config_entries/flow/' + run.id, flowData(run.fields, r.data));
+      run.view = await flowShow(run, res);
+      log(`Einrichtung ${run.domain} für ${to}: ${run.view.done ? run.view.done : run.view.err ? 'Fehler im Formular' : 'Schritt ' + (run.view.step || '?')}`); // ohne Eingaben
+    }
+    if (run.view.done === 'ok') {
+      const f = lastScan.find(x => x.key === r.key);
+      if (f) {
+        f.how = 'known';
+        f.note = 'hinzugefügt';
+        f.help = undefined;
+      }
+      reg.at = 0;
+      await sendScan(to, {running: false, count: lastScan.length, items: shown()});
+    }
+    await flowSend(to, run.view);
+    if (run.view.done === 'ok') {
+      await sendState(to);
+      flowNew(to, run);
+    }
+  };
+
   const errSent = new Map<string, number>(); // wann zuletzt „Home Assistant nicht erreichbar“ an wen
   const sendState = async (to: string) => {
     try {
@@ -1401,6 +2530,10 @@ async function main() {
     }, 60e3); // eine Minute sammeln, damit mehrere Pi-hole-Updates in EINE Nachricht kommen
   };
   const onStateChanged = (entity: string, data?: any) => {
+    zbHit(entity); // Test nach dem Koppeln (23.12.)
+    if (entity === alarmoId() && data?.new_state && data.new_state.state !== data?.old_state?.state) {
+      alarmoChanged(String(data?.old_state?.state || ''), String(data.new_state.state), data.new_state.attributes).catch(e => log('Alarmo:', e?.message || e));
+    }
     if (data?.new_state && raw.size) {
       raw.set(entity, data.new_state); // Rohstand aktuell halten (Zeitgeber prüfen ihn später)
     }
@@ -1457,9 +2590,11 @@ async function main() {
   };
   // ---------- Meldungen nach den Regeln (03.11.): normale Meldung = Nachricht; Notfall = lauter Weckruf + Karte in der App,
   // alle 2 Min. wiederholt (höchstens 5×), bis jemand „Ich kümmere mich“ oder „Fehlalarm“ tippt
-  type Active = {id: string; k: RuleKind; lv: Level; n: string; text: string; at: number; to: string[]; r: number; timer: ReturnType<typeof setInterval> | null; done?: {by: string; how: 'me' | 'false'; off?: boolean; keep?: boolean}};
+  type Active = {id: string; k: RuleKind; lv: Level; n: string; text: string; at: number; to: string[]; r: number; timer: ReturnType<typeof setInterval> | null; done?: {by: string; how: 'me' | 'false'; off?: boolean; keep?: boolean}; hk?: string}; // hk = Alarm im Haus (houseOn)
   const active = new Map<string, Active>();
   const ruleOf = (k: RuleKind) => rules.rules.find(x => x.k === k);
+  // Karte zeigt „Radios und Sirene laufen im Haus“ (25.12.): Meldung mit Ton im Haus, eingeschaltet, und es gibt Radio oder Sirene
+  const houseShown = (k: RuleKind) => HOUSE_SOUND.includes(k) && ruleOf(k)?.snd !== false && ((sound?.count() ?? 0) > 0 || monSirens().some(x => x.st !== 'unavailable'));
   // für welche Vorfälle es passende Geräte gibt (App zeigt die anderen grau „noch kein Gerät“)
   const rulesView = (): HaRulesView => {
     const dcs = new Set([...raw.values()].filter(x => String(x.entity_id).startsWith('binary_sensor.')).map(x => x.attributes?.device_class));
@@ -1494,7 +2629,7 @@ async function main() {
   };
   // ---------- Meldungen-Liste (19.11.)
   const notesFor = (u: string): HomeNote[] =>
-    notes.list.filter(x => x.to.includes(u)).slice(-40).map(({to: _to, ...x}) => x);
+    notes.list.filter(x => x.to.includes(u)).slice(-40).map(({to: _to, ...x}) => ({...x, n: trText(x.n, userLang(u)), ...(x.d ? {d: trText(x.d, userLang(u))} : {})}));
   // push = leiser Weckruf mit festem Text (Wetter-/Katastrophenwarnung, 06.12.) – der Inhalt steht nur Ende-zu-Ende in der Liste
   const sendNotes = async (u: string, push: false | 'wx' | 'kat' = false) => {
     await t.send(u, rid(), seal({t: 'ha-notes', l: notesFor(u)}), push).catch(() => null);
@@ -1508,8 +2643,11 @@ async function main() {
     }
     notes.list = notes.list.filter(y => Date.now() - y.at < 14 * 86400e3).slice(-150); // 14 Tage
     saveNotes();
+    // 1.26.0 (23.12.): ganze Liste nur an den, der die Zuhause-Seite gerade offen hat (watchers) – alle anderen holen sie
+    // beim nächsten Öffnen per ha-notes-req (Nachhol-Weg). Vorher ging sie bei jeder Meldung an alle und lag bei Leuten,
+    // die die App länger nicht öffnen, wochenlang auf dem Server (bis 13 KB pro Stück). Warnungen mit Weckruf weiter an alle.
     for (const u of old >= 0 ? notes.list.find(y => y.id === x.id)!.to : to) {
-      if (notes.cap.includes(u)) {
+      if (notes.cap.includes(u) && (push || (watchers.get(u) ?? 0) > Date.now())) {
         await sendNotes(u, push); // Liste aktualisieren – ohne Ton
       }
     }
@@ -1556,16 +2694,18 @@ async function main() {
     const once = async () => {
       for (const u of a.to) {
         const head = lv === 2 ? (a.r ? `⚠️ Erinnerung ${a.r}: ` : '⚠️ ') : a.r ? `🚨 NOTFALL (Erinnerung ${a.r}): ` : '🚨 NOTFALL: ';
-        await send(u, head + text + (a.r ? '\nNoch kümmert sich niemand.' : ''), {hal: {id: a.id, n: a.n, at: a.at, ...(a.k === 'alarm' ? {k: 'alarm'} : a.k === 'disaster' ? {k: 'warn'} : a.k === 'mon' ? {k: 'mon'} : {}), ...(lv === 2 ? {lv: 2} : {}), to: a.to, ...(a.r ? {r: a.r} : {})}}, lv === 1 ? 'alarm' : true).catch(() => null);
+        await send(u, head + text + (a.r ? '\nNoch kümmert sich niemand.' : ''), {hal: {id: a.id, n: a.n, at: a.at, ...(a.k === 'alarm' ? {k: 'alarm'} : a.k === 'disaster' ? {k: 'warn'} : a.k === 'mon' ? {k: 'mon'} : a.k === 'pihole' ? {k: 'upd'} : {}), ...(lv === 2 ? {lv: 2} : {}), ...(houseShown(a.k) ? {hs: 1} : {}), to: a.to, ...(a.r ? {r: a.r} : {})}}, lv === 1 ? 'alarm' : true).catch(() => null);
       }
     };
     await once();
-    if (k === 'disaster' && wx?.c !== 4) {
+    if ((k === 'disaster' && wx?.c !== 4) || k === 'pihole') { // Updates (21.12.): einmal mit Ton, ohne Erinnerungen
       setTimeout(() => active.delete(a.id), 24 * 3600e3);
       return a.id; // amtliche Warnung: einmal mit Ton, Erinnerungen nur bei der höchsten Stufe
     }
+    // Rauch/Gas (22.12., Facebook-Hinweis „eine Meldung um 3 Uhr verschläft man“): erinnert so oft wie der Einbruch-Alarm
+    const fast = lv === 1 || k === 'smoke';
     a.timer = setInterval(() => {
-      if (a.done || a.r >= (lv === 1 ? 5 : 3)) {
+      if (a.done || a.r >= (fast ? 5 : 3)) {
         if (a.timer) {
           clearInterval(a.timer);
         }
@@ -1573,7 +2713,7 @@ async function main() {
       }
       a.r++;
       once();
-    }, (lv === 1 ? 2 : 10) * 60e3);
+    }, (fast ? 2 : 10) * 60e3);
     // nach einem Tag vergessen
     setTimeout(() => active.delete(a.id), 24 * 3600e3);
     return a.id;
@@ -1600,6 +2740,12 @@ async function main() {
     log(`Notfall „${a.n}“: ${how === 'me' ? 'kümmert sich' : 'Fehlalarm'} – ${by}${keep ? ' (Sirene läuft weiter)' : ''}`);
     if (a.k === 'alarm' && !keep) {
       siren(false);
+      if (how === 'false' && alarmoId() && !alarmoNeedsCode(false)) {
+        alarmoSet(false, by).catch(() => {}); // mit Code schickt die App selbst ha-arm (Ziffernfeld im Vollbild)
+      }
+    }
+    if (a.hk && !keep) {
+      houseOff(a.hk); // Rauch/Wasser: Ton im Haus aus, sobald sich jemand aus der Familie kümmert
     }
     fire('thalixcrypt_notfall_ok', {kind: a.k, title: a.n, by, false_alarm: how === 'false'});
     const text = off
@@ -1612,27 +2758,150 @@ async function main() {
         ? `⏸ Alarm pausiert – ${how === 'me' ? `${by} kümmert sich` : `Fehlalarm laut ${by}`}: ${a.n}. Die Alarmanlage bleibt scharf.`
         : how === 'me' ? `✅ ${by} kümmert sich: ${a.n}` : `✅ Fehlalarm laut ${by}: ${a.n}`;
     for (const u of a.to) {
-      await send(u, text, {hal: {id: a.id, n: a.n, at: a.at, ...(a.k === 'alarm' ? {k: 'alarm'} : a.k === 'disaster' ? {k: 'warn'} : a.k === 'mon' ? {k: 'mon'} : {}), ...(a.lv === 2 ? {lv: 2} : {}), done: a.done}}, u !== by).catch(() => null);
+      await send(u, text, {hal: {id: a.id, n: a.n, at: a.at, ...(a.k === 'alarm' ? {k: 'alarm'} : a.k === 'disaster' ? {k: 'warn'} : a.k === 'mon' ? {k: 'mon'} : a.k === 'pihole' ? {k: 'upd'} : {}), ...(a.lv === 2 ? {lv: 2} : {}), ...(houseShown(a.k) ? {hs: 1} : {}), done: a.done}}, u !== by).catch(() => null);
     }
     await putNote({id: a.id, k: a.k, lv: a.lv, n: a.n, at: a.at, done: a.done}, a.to);
   };
-  // Sirene über die Radios im Haus: läuft bis „kümmert sich“/Fehlalarm/Ausschalten (max. 30 Min.)
-  let sirenOn = false;
-  const siren = (on: boolean) => {
-    if (on && !sirenOn) {
-      sound?.play('alarm');
-    } else if (!on && sirenOn) {
+  // Alarm im Haus (22.12.2026, Anlass: Facebook-Kommentar „lautloses Handy um 3 Uhr schluckt den Alarm“): Einbruch, Rauch und
+  // Wasser über die Radios UND über Sirenen aus Home Assistant (alle siren.*) – lokal im Heimnetz, weckt auch bei lautlosen
+  // Handys und ohne Internet. Mehrere Notfälle gleichzeitig: Feuer vor Einbruch vor Wasser. Läuft bis „kümmert sich“/
+  // Fehlalarm/Ausschalten bzw. bis der Sensor wieder Ruhe meldet, höchstens 30 Min. Abschaltbar je Meldung (HaRule.snd).
+  type HouseKind = 'alarm' | 'feuer' | 'wasser';
+  const HOUSE_PRIO: HouseKind[] = ['feuer', 'alarm', 'wasser'];
+  const HOUSE_RULE: Record<HouseKind, RuleKind> = {alarm: 'alarm', feuer: 'smoke', wasser: 'water'};
+  const HOUSE_TONE: Record<HouseKind, RegExp> = {feuer: /fire|feuer|smoke|rauch/i, wasser: /water|wasser|leak|flood/i, alarm: /burglar|einbruch|intru|alarm|emergency/i};
+  const HOUSE_MAX = 30 * 60e3;
+  const house = new Map<string, {k: HouseKind; at: number}>();
+  let houseNow: HouseKind | null = null;
+  let houseTimer: ReturnType<typeof setTimeout> | null = null;
+  // Manche Zigbee-Sirenen (SONOFF SNZB-09P, 24.12. getestet) tönen nur mit ihren Standard-Einstellungen: Ton/Lautstärke
+  // im Befehl werden ignoriert, und solange die Auswahl „Standard-Sirenenton/-lautstärke“ unbekannt ist, bleibt sie stumm.
+  // Gibt es diese Auswahl am selben Gerät, stellen wir sie vorher ein und schicken danach nur noch „an“ mit Dauer.
+  const sirenDefaults = async (entity_id: string, tone: RegExp | null, level: 'mid' | 'high' | 'max'): Promise<boolean> => {
+    const dev = reg.e.find((e: any) => e.entity_id === entity_id)?.device_id;
+    if (!dev) {
+      return false;
+    }
+    const sels = reg.e.filter((e: any) => e.device_id === dev && String(e.entity_id).startsWith('select.') && !e.disabled_by).map((e: any) => ({id: e.entity_id as string, st: raw.get(e.entity_id)?.state, opts: (raw.get(e.entity_id)?.attributes?.options || []) as string[]}));
+    const volSel = sels.find(s => s.opts.some(o => /level sound/i.test(o)));
+    const toneSel = sels.find(s => s.opts.some(o => /burglar|fire|emergency/i.test(o)));
+    if (!volSel && !toneSel) {
+      return false;
+    }
+    const pick = async (s: {id: string; st: any; opts: string[]} | undefined, res: RegExp[]) => {
+      const o = s && res.map(r => s.opts.find(x => r.test(x) && !/stop|panic/i.test(x))).find(Boolean);
+      if (s && o && s.st !== o) {
+        await haCall({type: 'call_service', domain: 'select', service: 'select_option', service_data: {entity_id: s.id, option: o}}).catch((e: any) => log(`Sirene ${entity_id} (${s.id}): ${e?.message || e}`));
+      }
+    };
+    await pick(volSel, level === 'mid' ? [/^medium/i] : level === 'high' ? [/^high/i] : [/very high/i, /high/i]); // „Low“ ist bei der SNZB-09P nicht zu hören (24.12.)
+    await pick(toneSel, tone ? [tone, /emergency|burglar/i] : []);
+    return true;
+  };
+  const sirensSet = async (k: HouseKind | null) => {
+    const ids = [...raw.keys()].filter(id => id.startsWith('siren.') && raw.get(id)?.state !== 'unavailable');
+    for (const entity_id of ids) {
+      if (k && (await sirenDefaults(entity_id, HOUSE_TONE[k], 'max'))) {
+        await haCall({type: 'call_service', domain: 'siren', service: 'turn_on', service_data: {entity_id, duration: HOUSE_MAX / 1000}})
+          .then(() => log(`Sirene ${entity_id} an (${k}, Standard-Einstellungen).`))
+          .catch((e: any) => log(`Sirene ${entity_id}: ${e?.message || e}`));
+        continue;
+      }
+      const a = raw.get(entity_id)?.attributes || {};
+      const f = Number(a.supported_features) || 0; // 4 = Töne, 8 = Lautstärke, 16 = Dauer
+      const data: Record<string, unknown> = {entity_id};
+      if (k) {
+        // passenden Ton wählen, wenn die Sirene welche anbietet (Liste oder {Kennung: Name})
+        const tones: [string | number, string][] = Array.isArray(a.available_tones) ? a.available_tones.map((t: any) => [t, String(t)]) : a.available_tones && typeof a.available_tones === 'object' ? Object.entries(a.available_tones).map(([id, n]) => [isNaN(Number(id)) ? id : Number(id), String(n)]) : [];
+        const tone = tones.find(([, n]) => HOUSE_TONE[k].test(n));
+        if (f & 4 && tone) {
+          data.tone = tone[0];
+        }
+        if (f & 8) {
+          data.volume_level = 1;
+        }
+        if (f & 16) {
+          data.duration = HOUSE_MAX / 1000;
+        }
+      }
+      await haCall({type: 'call_service', domain: 'siren', service: k ? 'turn_on' : 'turn_off', service_data: data})
+        .then(() => log(`Sirene ${entity_id} ${k ? `an (${k}${data.tone !== undefined ? `, Ton ${data.tone}` : ''})` : 'aus'}.`))
+        .catch((e: any) => log(`Sirene ${entity_id}: ${e?.message || e}`));
+    }
+  };
+  const houseUpdate = () => {
+    for (const [key, h] of house) {
+      if (Date.now() - h.at >= HOUSE_MAX) {
+        house.delete(key);
+      }
+    }
+    const k = HOUSE_PRIO.find(x => [...house.values()].some(h => h.k === x)) ?? null;
+    if (houseTimer) {
+      clearTimeout(houseTimer);
+      houseTimer = null;
+    }
+    if (k) {
+      houseTimer = setTimeout(houseUpdate, Math.max(1000, Math.min(...[...house.values()].map(h => h.at)) + HOUSE_MAX - Date.now() + 500));
+    }
+    if (k === houseNow) {
+      return;
+    }
+    houseNow = k;
+    log(k ? `Alarm im Haus: ${k} (Radios + Sirenen).` : 'Alarm im Haus beendet.');
+    if (k) {
+      sound?.play(k);
+    } else {
       sound?.stop();
     }
-    sirenOn = on;
+    sirensSet(k);
   };
+  // Kurzer Piep der Sirenen beim Ein-/Ausschalten der Alarmanlage (22.12.): täglicher Beweis, dass der Weg zur Sirene steht –
+  // leise (30 %), 1 Sekunde, möglichst mit einem Klingel-/Piep-Ton der Sirene. Nicht während ein Alarm läuft.
+  const sirenChirp = async () => {
+    if (houseNow || ruleOf('alarm')?.snd === false) {
+      return;
+    }
+    for (const c of monSirens().filter(c => c.st !== 'unavailable')) {
+      const a = raw.get(c.id)?.attributes || {};
+      const f = Number(a.supported_features) || 0;
+      const tones: [string | number, string][] = Array.isArray(a.available_tones) ? a.available_tones.map((t: any) => [t, String(t)]) : a.available_tones && typeof a.available_tones === 'object' ? Object.entries(a.available_tones).map(([id, n]) => [isNaN(Number(id)) ? id : Number(id), String(n)]) : [];
+      const tone = tones.find(([, n]) => /chime|doorbell|klingel|beep|ding|bell|chirp|piep/i.test(n));
+      const viaSel = await sirenDefaults(c.id, null, 'mid');
+      const data: Record<string, unknown> = viaSel ? {entity_id: c.id, ...(f & 16 ? {duration: 2} : {})} : {entity_id: c.id, ...(f & 4 && tone ? {tone: tone[0]} : {}), ...(f & 8 ? {volume_level: 0.3} : {}), ...(f & 16 ? {duration: 1} : {})};
+      await haCall({type: 'call_service', domain: 'siren', service: 'turn_on', service_data: data}).catch((e: any) => log(`Sirene ${c.id} (Piep): ${e?.message || e}`));
+      if (!(f & 16)) {
+        setTimeout(() => {
+          if (!houseNow) {
+            haCall({type: 'call_service', domain: 'siren', service: 'turn_off', service_data: {entity_id: c.id}}).catch(() => null);
+          }
+        }, 1000);
+      }
+    }
+  };
+  const houseOn = (key: string, k: HouseKind) => {
+    if (ruleOf(HOUSE_RULE[k])?.snd === false) {
+      log(`Alarm im Haus (${k}) – für diese Meldung ausgeschaltet.`);
+      return;
+    }
+    if (!house.has(key)) {
+      house.set(key, {k, at: Date.now()});
+    }
+    houseUpdate();
+  };
+  const houseOff = (key: string) => {
+    if (house.delete(key)) {
+      houseUpdate();
+    }
+  };
+  // Einbruch-Alarm (wie bisher über siren(true/false) aufgerufen)
+  const siren = (on: boolean) => (on ? houseOn('einbruch', 'alarm') : houseOff('einbruch'));
   // Alarmanlage: „Nacht“ = Türen + Fenster (man ist zu Hause); „Abwesend“ (19.12., Entwurf docs/entwuerfe/alarm-modi.png) =
   // zusätzlich Bewegungsmelder + Zeit zum Rausgehen; Türen aus entryIds geben Zeit zum Ausschalten beim Heimkommen (beide Modi)
   const alarmCfg = (): AlarmCfg => {
     if (rules.ac) {
       return rules.ac;
     }
-    const doors = [...raw.values()].filter(x => String(x.entity_id).startsWith('binary_sensor.') && ['door', 'garage_door'].includes(x.attributes?.device_class));
+    const doors = [...raw.values()].filter(x => String(x.entity_id).startsWith('binary_sensor.') && ['door', 'garage_door'].includes(x.attributes?.device_class) && !notCounted(x.entity_id));
     return {...ALARM_CFG_DEFAULT, entryIds: doors.filter(x => ENTRY_NAME.test(String(x.attributes?.friendly_name || ''))).map(x => x.entity_id)};
   };
   let exitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1725,6 +2994,7 @@ async function main() {
     } else {
       sound?.play(on ? 'ein' : 'aus'); // Beep über die Radios im Haus (User 18.11.)
     }
+    sirenChirp().catch(() => null); // und ein kurzer Piep der Sirenen (22.12.)
     if (wasEntry && !on) {
       for (const u of wasEntry.to) {
         await send(u, `🔓 Alarmanlage ausgeschaltet von ${by}: ${wasEntry.n}`, {hal: {id: wasEntry.id, n: wasEntry.n, at: wasEntry.at, k: 'entry', till: wasEntry.till, lv: 2, done: {by, how: 'me', off: true}}}, false).catch(() => null);
@@ -1745,6 +3015,60 @@ async function main() {
       for (const u of all.filter(u => u !== by && !notes.cap.includes(u))) {
         await send(u, text).catch(() => null);
       }
+    }
+  };
+  // ---------- Alarmo (24.12., Nutzer-Mail, Entwurf docs/entwuerfe/thermostat-alarmo.png Bild 3–5): gibt es in Home Assistant die
+  // Alarmanlage „Alarmo“, steuert das Schild sie statt unserer eigenen (sonst gäbe es zwei). Löst Alarmo aus, bekommt die Familie
+  // unseren Vollbild-Alarm; Sirenen steuert Alarmo selbst. Der Code (falls Alarmo einen will) geht nur durch und wird nicht gespeichert.
+  const codeFails = new Map<string, {n: number; till: number}>(); // 31.12.: Bremse gegen Durchprobieren des Alarmo-Codes, je Nutzer
+  const alarmoSet = async (on: boolean, by: string, m: ArmMode = 'away', code?: string) => {
+    const id = alarmoId();
+    if (!id) {
+      return;
+    }
+    const cf = codeFails.get(by);
+    if (cf && cf.till < Date.now()) {
+      codeFails.delete(by);
+    } else if (code && cf && cf.n >= 5) {
+      log(`Alarmo-Code von ${by}: zu viele falsche Versuche, Pause.`);
+      cmdErr(by, 'cmd', 'thx.alarm', 'Zu viele falsche Codes – bitte 10 Minuten warten');
+      return;
+    }
+    const sv = !on ? 'alarm_disarm' : m === 'home' ? 'alarm_arm_home' : m === 'night' ? 'alarm_arm_night' : 'alarm_arm_away';
+    try {
+      await haCall({type: 'call_service', domain: 'alarm_control_panel', service: sv, service_data: {entity_id: id, ...(code ? {code} : {})}});
+      codeFails.delete(by);
+      log(`Alarmo ${on ? `scharf (${m})` : 'unscharf'} von ${by}.`); // ohne Code
+    } catch (e: any) {
+      log(`Alarmo ${on ? 'scharf' : 'unscharf'} von ${by} ging nicht: ${e?.message || e}`);
+      const wrong = /code/i.test(String(e?.message || ''));
+      if (wrong && code) {
+        codeFails.set(by, {n: (codeFails.get(by)?.n ?? 0) + 1, till: Date.now() + 10 * 60e3});
+      }
+      if (ALLOWED.has(by)) {
+        cmdErr(by, 'cmd', 'thx.alarm', wrong ? 'Code falsch' : String(e?.message || e));
+      }
+    }
+  };
+  // Zustand von Alarmo hat sich geändert: ausgelöst → unser Vollbild-Alarm (ohne eigene Sirene), unscharf → laufende Alarme beenden
+  const alarmoChanged = async (from: string, to: string, attrs: any) => {
+    if (to === 'triggered' && from !== 'triggered') {
+      const running = [...active.values()].some(a => a.k === 'alarm' && !a.done && Date.now() - a.at < 30 * 60e3);
+      if (!running) {
+        const open = Object.keys(attrs?.open_sensors || {}).map(e => String(raw.get(e)?.attributes?.friendly_name || e));
+        const n = open.length ? `${open[0]} geöffnet` : 'Alarmanlage ausgelöst';
+        notifyRule('alarm', `Alarmo hat ausgelöst – ${open.length ? open.join(', ') : 'Alarmanlage'} (${clock(Date.now())}).`, n);
+      }
+    }
+    if (to === 'disarmed' && from !== 'disarmed') {
+      for (const a of active.values()) {
+        if (a.k === 'alarm' && !a.done) {
+          await resolve(a.id, String(attrs?.changed_by || 'Alarmo'), 'me', true);
+        }
+      }
+    }
+    for (const u of [...watchers.entries()].filter(([, until]) => until > Date.now()).map(([u]) => u)) {
+      await sendState(u);
     }
   };
   // Neustart des Add-ons während einer laufenden Zeit (Rausgehen/Heimkommen): weiterzählen
@@ -1851,13 +3175,19 @@ async function main() {
     }
   };
   const winTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const tagHouse = (aid: string | void, hk: string) => {
+    const a = aid ? active.get(aid) : undefined;
+    if (a) {
+      a.hk = hk;
+    }
+  };
   const onSensor = (id: string, from: string, to: string, a: any) => {
     const dc = a?.device_class;
     const n = String(a?.friendly_name || id);
     const opened = from === 'off' && to === 'on';
     const now = clock(Date.now());
-    if (dc === 'door' || dc === 'garage_door' || dc === 'window') {
-      // 1.17.0 (User 18.11.: Notfall „Kellertür geöffnet“ um 22:29 bei ausgeschalteter Anlage): Türen/Fenster lösen NUR bei
+    if ((dc === 'door' || dc === 'garage_door' || dc === 'window') && !notCounted(id)) {
+      // 1.17.0 (18.11.): Türen/Fenster lösen NUR bei
       // scharfer Alarmanlage aus – die frühere Regel „Tür nachts geöffnet“ (22–6 Uhr, unabhängig von der Anlage) ist abgeschaltet
       const ar = rules.arm;
       if (opened && ar.on && !ar.exitTill) {
@@ -1888,14 +3218,23 @@ async function main() {
         trigger(n, true);
       }
     } else if (opened && dc === 'moisture') {
-      notifyRule('water', `Wasser erkannt – ${n} (${now}).`, `Wasser: ${n}`);
+      // erst der Ton im Haus (sofort, auch ohne Empfänger), dann die Meldung; Kennung merken, damit „kümmert sich“ ihn ausschaltet
+      houseOn('s:' + id, 'wasser');
+      notifyRule('water', `Wasser erkannt – ${n} (${now}).`, `Wasser: ${n}`).then(aid => tagHouse(aid, 's:' + id));
     } else if (opened && (dc === 'smoke' || dc === 'gas' || dc === 'carbon_monoxide')) {
-      notifyRule('smoke', `${dc === 'smoke' ? 'Rauch' : dc === 'gas' ? 'Gas' : 'Kohlenmonoxid'} erkannt – ${n} (${now}).`, `${dc === 'smoke' ? 'Rauchmelder' : 'Gasmelder'}: ${n}`);
+      houseOn('s:' + id, 'feuer');
+      notifyRule('smoke', `${dc === 'smoke' ? 'Rauch' : dc === 'gas' ? 'Gas' : 'Kohlenmonoxid'} erkannt – ${n} (${now}).`, `${dc === 'smoke' ? 'Rauchmelder' : 'Gasmelder'}: ${n}`).then(aid => tagHouse(aid, 's:' + id));
+    } else if (from === 'on' && to === 'off' && (dc === 'moisture' || dc === 'smoke' || dc === 'gas' || dc === 'carbon_monoxide')) {
+      // Sensor meldet wieder Ruhe (trocken / kein Rauch) → Ton im Haus aus; die Meldung in der App bleibt offen
+      if (house.has('s:' + id)) {
+        log(`${n}: wieder Ruhe – Alarm im Haus aus.`);
+      }
+      houseOff('s:' + id);
     }
   };
   const onBattery = (id: string, v: number, a: any) => {
     const low = new Set(state.batLow ?? []);
-    if (v <= 15 && !low.has(id)) {
+    if (v <= 20 && !low.has(id)) { // 25.12.: wie die Anzeige in der Überwachung („bald wechseln“ ab 20 %)
       low.add(id);
       const dev = String(a?.friendly_name || id).replace(/\s*(Batterie|Battery)$/i, '');
       notifyRule('battery', `🔋 Batterie fast leer: ${dev} (${Math.round(v)} %).`, 'Batterie fast leer', `${dev} · ${Math.round(v)} %`);
@@ -1911,6 +3250,9 @@ async function main() {
   let lastNew: {tracker: string; n: string; at: number} | null = null;
   const onRegistry = async (data: any) => {
     const id = String(data?.entity_id || '');
+    if (data?.action === 'update') {
+      reg.at = 0; // 25.12.: eingeschaltete/umbenannte Einträge sonst bis zu 10 Min. nicht in der Auswahl
+    }
     if (data?.action !== 'create' || !id.startsWith('device_tracker.')) {
       return;
     }
@@ -1973,6 +3315,7 @@ async function main() {
         ws.send(JSON.stringify({id: ++haId, type: 'subscribe_events', event_type: 'thalixcrypt_arm'}));
         ws.send(JSON.stringify({id: ++haId, type: 'subscribe_events', event_type: 'thalixcrypt_trust'}));
         ws.send(JSON.stringify({id: ++haId, type: 'subscribe_events', event_type: 'thalixcrypt_heard'}));
+        ws.send(JSON.stringify({id: ++haId, type: 'subscribe_events', event_type: 'zha_event'})); // Knopfdruck beim Test nach dem Koppeln (23.12.)
         for (const u of blocked) {
           trustAlarm(u).catch(() => {}); // Hinweis + Skript in HA anlegen (falls beim Wechsel HA nicht verbunden war)
         }
@@ -1992,6 +3335,9 @@ async function main() {
         f?.(m);
       } else if (m.type === 'event' && m.event?.event_type === 'state_changed') {
         onStateChanged(String(m.event.data?.entity_id || ''), m.event.data);
+      } else if (m.type === 'event' && m.event?.event_type === 'zha_event') {
+        zbHit(String(m.event.data?.device_id || ''), true);
+        autoZha(m.event.data).catch(e => log('Taste anlernen:', e?.message || e));
       } else if (m.type === 'event' && m.event?.event_type === 'entity_registry_updated') {
         onRegistry(m.event.data).catch(e => log('Neues Gerät:', e?.message || e));
       } else if (m.type === 'auth_invalid') {
@@ -2010,7 +3356,7 @@ async function main() {
           } else if (!contacts.has(u)) {
             log(`${u} hat die Kontaktanfrage noch nicht angenommen – übersprungen.`);
           } else {
-            await send(u, text);
+            await send(u, text, {}, true, true);
           }
         }
       } else if (m.type === 'event' && m.event?.event_type === 'thalixcrypt_trust') {
@@ -2027,7 +3373,11 @@ async function main() {
         // Ausschalten beendet auch einen laufenden Einbruch-Alarm (setArm → resolve).
         const d = m.event.data || {};
         const by = String(d.by || 'Knopf').slice(0, 40);
-        await setArm(typeof d.on === 'boolean' ? d.on : !rules.arm?.on, by, d.mode === 'away' ? 'away' : 'night');
+        if (alarmoId()) {
+          await alarmoSet(typeof d.on === 'boolean' ? d.on : alarmoState() === 'disarmed', by, d.mode === 'home' || d.mode === 'night' ? d.mode : 'away');
+        } else {
+          await setArm(typeof d.on === 'boolean' ? d.on : !rules.arm?.on, by, d.mode === 'away' ? 'away' : 'night');
+        }
         for (const u of [...watchers.entries()].filter(([, until]) => until > Date.now()).map(([u]) => u)) {
           await sendState(u);
         }
@@ -2073,9 +3423,14 @@ async function main() {
     };
     http
       .createServer(async (req, res) => {
-        const url = new URL(req.url || '/', 'http://x');
         if (!authed(req)) {
           return reply(res, 401, {error: 'unauthorized'});
+        }
+        let url: URL;
+        try {
+          url = new URL(req.url || '/', 'http://x');
+        } catch {
+          return reply(res, 400, {error: 'bad_url'}); // z. B. „//“ (31.12.: brachte den Dienst zum Absturz)
         }
         if (req.method === 'GET' && url.pathname === '/status') {
           return reply(res, 200, {ok: true, name: NAME, contacts: [...contacts], allowed: [...ALLOWED]});
@@ -2103,9 +3458,9 @@ async function main() {
               return reply(res, 413, {error: 'too_large'});
             }
           }
-          let b: {to?: string; text?: string};
+          let b: {to?: string; text?: string; loud?: boolean}; // loud (27.12.): lauter Weckruf (Server erlaubt ihn nur eingetragenen Konten)
           try {
-            b = JSON.parse(raw);
+            b = JSON.parse(raw) || {};
           } catch {
             return reply(res, 400, {error: 'bad_json'});
           }
@@ -2119,7 +3474,7 @@ async function main() {
           }
           const ids: string[] = [];
           for (let i = 0; i < text.length; i += 4000) {
-            const id = await send(to, text.slice(i, i + 4000));
+            const id = await send(to, text.slice(i, i + 4000), {}, b.loud && i === 0 ? 'trap' : true);
             if (!id) {
               return reply(res, 502, {error: 'send_failed'});
             }
@@ -2182,6 +3537,58 @@ async function main() {
             goneTold.set(from, Date.now()); // Nachhol-Weg: wer entfernt wurde und noch fragt, erfährt es erneut
             await t.send(env.from, rid(), seal({t: 'ha-gone'}), false).catch(() => null);
           }
+          if (full && c?.t === 'ha-zb') { // Funk-Gerät koppeln (23.12.) nur für die Familie
+            zbWatchers.set(env.from, Date.now() + 5 * 60e3);
+            try {
+              if (c.r.a === 'start') {
+                await zbStart();
+              } else if (c.r.a === 'stop') {
+                await zbStop();
+              } else if (c.r.a === 'set') {
+                await zbSet(c.r, from);
+              } else if (!reg.at) {
+                await loadReg();
+              }
+            } catch (e: any) {
+              log('Koppeln:', e?.message || e);
+            }
+            await t.send(env.from, rid(), seal({t: 'ha-zb-st', v: zbView()}), false).catch(() => null);
+            if (c.r.a === 'set') {
+              await sendState(env.from);
+            }
+          }
+          if (full && c?.t === 'ha-edit') { // Namen, Räume, neu verbinden (24.12.): Familie liest, nur der Verwalter ändert
+            editWatchers.set(env.from, Date.now() + 5 * 60e3);
+            await editHandle(from, env.from, c.r).catch(e => {
+              editErr = 'Home Assistant hat die Änderung nicht angenommen.';
+              log('Bearbeiten:', e?.message || e);
+            });
+            await editSend(env.from);
+          }
+          if (full && c?.t === 'ha-auto') { // Zeitpläne + Tasten-Regeln (24.12.) nur für die Familie
+            autoWatchers.set(env.from, Date.now() + 5 * 60e3);
+            await autoHandle(from, c.r).catch(e => {
+              log('Regeln:', e?.message || e);
+            });
+            await t.send(env.from, rid(), seal({t: 'ha-auto-st', v: autoView()}), false).catch(() => null);
+          }
+          if (ok && c?.t === 'ha-flow') { // Gerät mit Anmeldung einrichten (23.12.) nur der Verwalter – es geht um Passwörter
+            if (from !== ADMIN) {
+              await t.send(env.from, rid(), seal({t: 'ha-flow-st', v: {key: c.r.key, title: '', fields: [], done: 'abort', m: 'Geräte einbinden darf nur der Verwalter des Zuhauses.', at: Date.now()}}), false).catch(() => null);
+            } else {
+              flowHandle(env.from, c.r).catch(e => log('Einrichtung:', e?.message || e)); // läuft nebenher (Home Assistant braucht manchmal lange)
+            }
+          }
+          if (full && (c?.t === 'ha-upd-req' || c?.t === 'ha-upd-set')) { // Bereich „Home Assistant“ – Updates (21.12.) nur für die Familie
+            if (Date.now() - updAt > 60e3) {
+              await updLoad().catch(() => null);
+            }
+            if (c.t === 'ha-upd-set') {
+              updApply(c.s, from);
+            }
+            updWatchers.set(env.from, Date.now() + 5 * 60e3);
+            await t.send(env.from, rid(), seal({t: 'ha-upd', v: updView()}), false).catch(() => null);
+          }
           if (full && (c?.t === 'ha-mon-req' || c?.t === 'ha-mon-set')) { // Überwachung intern (14.12.) nur für die Familie
             if (c.t === 'ha-mon-set') {
               monApply(c.s, from);
@@ -2226,16 +3633,62 @@ async function main() {
             const id = String((c as any).id || '');
             const k = (c as any).k;
             const cur = raw.get(id);
-            if (/^binary_sensor\.[a-z0-9_]{1,80}$/.test(id) && (k === 'door' || k === 'window') && cur && (cur.attributes?.device_class || 'opening') === 'opening') {
+            // 24.12.: auch Tür ↔ Fenster ändern – das darf nur der Verwalter (neue „Öffnung“ einordnen weiter die ganze Familie)
+            const dc0 = cur?.attributes?.device_class || 'opening';
+            // 26.12. (Meldung Nutzer): auch Bewegungsmelder – manche melden sich bei HA nur als „Öffnung“
+            const KINDS = ['door', 'window', 'motion'];
+            if (/^binary_sensor\.[a-z0-9_]{1,80}$/.test(id) && KINDS.includes(k) && cur && (dc0 === 'opening' || ([...KINDS, 'occupancy', 'presence'].includes(dc0) && dc0 !== k && from === ADMIN))) {
               try {
                 await haCall({type: 'config/entity_registry/update', entity_id: id, device_class: k});
-                log(`${cur.attributes?.friendly_name || id} ist jetzt ${k === 'door' ? 'eine Tür' : 'ein Fenster'} (von ${from}).`);
+                log(`${cur.attributes?.friendly_name || id} ist jetzt ${k === 'door' ? 'eine Tür' : k === 'window' ? 'ein Fenster' : 'ein Bewegungsmelder'} (von ${from}).`);
                 reg.at = 0;
               } catch (e: any) {
                 log(`${id}: ${e?.message || e}`);
               }
             }
             await sendState(from);
+          }
+          // Probealarm (25.12., Entwurf docs/entwuerfe/alarm-im-haus.png): Ton der Meldung 3 Sek. leise über Radios und Sirenen.
+          // Nur Verwalter, nicht während ein echter Alarm im Haus läuft. Antwort ha-snd-res (wo es gespielt hat).
+          if (full && c?.t === 'ha-snd-test') {
+            const k = (c as any).k as RuleKind;
+            const res = (r: Record<string, unknown>) => t.send(from, rid(), seal({t: 'ha-snd-res', r: {k, ok: [], no: [], ...r}} as any), false).catch(() => null);
+            if (from !== ADMIN) {
+              await res({deny: true});
+            } else if (houseNow) {
+              await res({busy: true});
+            } else {
+              const hk: HouseKind = k === 'smoke' ? 'feuer' : k === 'water' ? 'wasser' : 'alarm';
+              log(`Probealarm (${hk}) von ${from}.`);
+              const sir = {ok: [] as string[], no: [] as string[]};
+              const sirens = (async () => {
+                for (const x of monSirens()) {
+                  if (x.st === 'unavailable') {
+                    sir.no.push(x.n);
+                    continue;
+                  }
+                  const a = raw.get(x.id)?.attributes || {};
+                  const f = Number(a.supported_features) || 0;
+                  const tones: [string | number, string][] = Array.isArray(a.available_tones) ? a.available_tones.map((v: any) => [v, String(v)]) : a.available_tones && typeof a.available_tones === 'object' ? Object.entries(a.available_tones).map(([id, n]) => [isNaN(Number(id)) ? id : Number(id), String(n)]) : [];
+                  const tone = tones.find(([, n]) => HOUSE_TONE[hk].test(n));
+                  const viaSel = await sirenDefaults(x.id, HOUSE_TONE[hk], 'mid'); // User: nie volle Lautstärke testen
+                  const data: Record<string, unknown> = viaSel ? {entity_id: x.id, ...(f & 16 ? {duration: 3} : {})} : {entity_id: x.id, ...(f & 4 && tone ? {tone: tone[0]} : {}), ...(f & 8 ? {volume_level: 0.3} : {}), ...(f & 16 ? {duration: 3} : {})};
+                  try {
+                    await haCall({type: 'call_service', domain: 'siren', service: 'turn_on', service_data: data});
+                    sir.ok.push(x.n);
+                    if (!(f & 16)) {
+                      setTimeout(() => !houseNow && haCall({type: 'call_service', domain: 'siren', service: 'turn_off', service_data: {entity_id: x.id}}).catch(() => null), 3000);
+                    }
+                  } catch (e: any) {
+                    sir.no.push(x.n);
+                    log(`Sirene ${x.id} (Probe): ${e?.message || e}`);
+                  }
+                }
+              })();
+              const rad = sound ? await sound.test(hk, 3000, 0.3) : {ok: [], no: []};
+              await sirens;
+              await res({ok: [...rad.ok, ...sir.ok], no: [...rad.no, ...sir.no]});
+            }
           }
           // Radios verwalten (24.11.): an/aus für Durchsage + Alarm-Töne, umbenennen. Nur Familie. Antwort = neue Liste (ha-say-st);
           // die App schickt erneut, bis die Liste die Änderung zeigt (Nachhol-Weg)
@@ -2356,7 +3809,11 @@ async function main() {
             await resolve(c.id, from, c.how);
           }
           if (full && c?.t === 'ha-arm') {
-            await setArm(c.on, from, c.m === 'away' ? 'away' : 'night');
+            if (alarmoId()) {
+              await alarmoSet(c.on, from, c.m ?? 'away', c.code);
+            } else {
+              await setArm(c.on, from, c.m === 'away' ? 'away' : 'night');
+            }
             for (const u of new Set([from, ...[...watchers.entries()].filter(([, until]) => until > Date.now()).map(([u]) => u)])) {
               await sendState(u);
             }
@@ -2364,6 +3821,10 @@ async function main() {
           if (ok && (c?.t === 'ha-req' || c?.t === 'ha-cmd')) {
             watchers.set(from, Date.now() + 120e3);
             if (c.t === 'ha-req') {
+              if (c.l && state.langs?.[from] !== c.l) {
+                (state.langs ??= {})[from] = c.l;
+                writeJson('state.json', state);
+              }
               presence.set(from, full ? c.p ?? [] : []); // wer zu Hause ist, sieht nur die Familie (Sicherheitsprüfung 19.11.)
             }
             if (c.t === 'ha-cmd' && !full) {
@@ -2379,6 +3840,14 @@ async function main() {
                 cmdErr(from, 'deny', c.c.e);
               } else {
                 try {
+                  if (sc.domain === 'siren' && sc.service === 'turn_on') {
+                    // Sirene per Knopf in der App: laut (nicht „sehr laut“) und 10 Min. an, bis jemand ausschaltet –
+                    // ohne Dauer schaltet ZHA sie nach 5 s wieder ab (24.12.)
+                    const id = String(sc.data.entity_id);
+                    const f = Number(raw.get(id)?.attributes?.supported_features) || 0;
+                    await sirenDefaults(id, /burglar/i, 'high');
+                    sc.data = {...sc.data, ...(f & 16 ? {duration: 600} : {})};
+                  }
                   if (sc.service === 'play_preset') {
                     await playPreset(c.c.e, Number(sc.data.preset));
                   } else {

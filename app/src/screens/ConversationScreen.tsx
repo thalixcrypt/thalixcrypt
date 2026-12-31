@@ -570,6 +570,23 @@ export default function ConversationScreen({route, navigation}: Props) {
     });
   };
 
+  // Lesebestätigungen pro Chat/Gruppe (User 25.12., Entwurf docs/entwuerfe/lesebestaetigung.png): nur ich sende keine
+  // grünen Haken mehr – das Gegenüber bzw. die Gruppe erfährt davon nichts (keine Nachricht, kein Hinweis)
+  const openReadReceipts = () => {
+    const on = !live.noRead;
+    askConfirm({
+      title: t('Lesebestätigungen'),
+      text: isRealGroup
+        ? t('Gilt nur für diese Gruppe und nur für dich. Aus: Die anderen sehen bei dir nie „gelesen“. Niemand in der Gruppe merkt, dass du es abgeschaltet hast.')
+        : t('Gilt nur für diesen Chat. Aus: {name} sieht bei deinen gelesenen Nachrichten nur ✓ (zugestellt), nie ✓✓. {name} merkt nicht, dass du es abgeschaltet hast.', {name: live.username}),
+      actions: [
+        {label: (on ? '✓ ' : '') + t('An – ich sende Lesebestätigungen'), onPress: () => messenger.setChatLook(chat.id, {noRead: false})},
+        {label: (!on ? '✓ ' : '') + t('Aus – keine Lesebestätigungen'), onPress: () => messenger.setChatLook(chat.id, {noRead: true})},
+        {label: t('Abbrechen'), style: 'cancel' as const},
+      ],
+    });
+  };
+
   // "+" (0.30): Foto aus der Galerie oder direkt aufnehmen – verkleinert, ohne Aufnahmeort, Ende-zu-Ende
   // Sprachnachricht (0.51): Tipp aufs Mikrofon startet die Aufnahme, die Eingabezeile wird zur Aufnahme-Leiste
   // 28.10.: zusätzlich gedrückt halten = aufnehmen, loslassen = senden, nach links wischen = verwerfen ('hold')
@@ -621,7 +638,7 @@ export default function ConversationScreen({route, navigation}: Props) {
         showToast(PHOTO_TEXTS[r.status]);
       }
     };
-    // Datei (0.51) – Ende-zu-Ende verschlüsselt; über 4 MB bis 500 MB als große Datei (0.56, 0.124)
+    // Datei (0.51) – Ende-zu-Ende verschlüsselt; über 4 MB bis 1 GB als große Datei (0.56, 0.124, 20.12.)
     const goFile = async () => {
       const id = newMediaId();
       const r = await pickFile(id);
@@ -664,7 +681,7 @@ export default function ConversationScreen({route, navigation}: Props) {
         {label: t('Fotos aus der Galerie'), onPress: () => go(false)},
         {label: t('Foto aufnehmen'), onPress: () => go(true)},
         {label: t('Videos (bis {n} auf einmal)', {n: MAX_VIDEOS}), onPress: goVideos},
-        {label: t('Datei (bis 500 MB)'), onPress: goFile},
+        {label: t('Datei (bis 1 GB)'), onPress: goFile},
         {label: t('Abbrechen'), style: 'cancel'},
       ],
     });
@@ -830,6 +847,7 @@ export default function ConversationScreen({route, navigation}: Props) {
             ]),
         {label: t('Chat-Farbe & Hintergrund'), onPress: () => setLookOpen(true)},
         {label: t('Verschwindende Nachrichten ({time})', {time: t(ttlLabel(live.ttl))}), onPress: openTimer},
+        ...(isReal ? [{label: live.noRead ? t('Lesebestätigungen (aus)') : t('Lesebestätigungen (an)'), onPress: openReadReceipts}] : []),
         ...(isReal && muteKey ? [{label: muteUntil ? t('Stumm aufheben') : t('Stummschalten'), onPress: () => askMute(live.username, muteKey, messenger.mutes, messenger.setMute)}] : []),
         // Melden (22.11., App-Store-Regel 1.2) – Einzelchat; in Gruppen über die Nachricht eines Mitglieds
         ...(isReal && !isRealGroup && partnerName
@@ -854,7 +872,7 @@ export default function ConversationScreen({route, navigation}: Props) {
     setReplyTo(quoteOf(m, true));
     setTimeout(() => inputRef.current?.focus(), 200);
   };
-  const quoteName = (from: string) => (from.toLowerCase() === username.toLowerCase() ? 'Du' : senderLook(from).name);
+  const quoteName = (from: string) => (from.toLowerCase() === username.toLowerCase() ? t('Du') : senderLook(from).name);
   const quoteColor = (from: string) => (from.toLowerCase() === username.toLowerCase() ? bubbleColor : senderLook(from).color);
   // Foto zum Zitat (nur wenn die Nachricht in DIESEM Chat liegt)
   const quotePhoto = (q: Quote) => {
@@ -934,7 +952,9 @@ export default function ConversationScreen({route, navigation}: Props) {
     verifyState === 'changed' || verifyState === 'verified'
       ? null
       : isRealGroup && !ended
-      ? t('{n} Mitglieder · tippen für Infos', {n: (live.members ?? []).length})
+      ? isReal && !pending
+        ? t('{n} Mitglieder', {n: (live.members ?? []).length})
+        : t('{n} Mitglieder · tippen für Infos', {n: (live.members ?? []).length})
       : ended
       ? isRealGroup
         ? t('Gruppe beendet')
@@ -944,7 +964,23 @@ export default function ConversationScreen({route, navigation}: Props) {
       : isReal && !messenger.online
       ? t('Offline · Nachrichten warten')
       : null;
-  const status: React.ReactNode = statusText ? <Text style={[styles.statusText, styles.statusPlain]}>{statusText}</Text> : null;
+  // Löschzeit immer klein unter dem Namen (User 25.12., Entwurf docs/entwuerfe/loeschzeit-oben.png A); Tipp = Zeit ändern
+  const showTtl = isReal && !pending && !ended;
+  const ttlNow = live.ttl ?? TTL_DEFAULT;
+  const status: React.ReactNode =
+    statusText || showTtl ? (
+      <View style={styles.statusRow}>
+        {statusText ? <Text style={[styles.statusText, styles.statusPlain]} numberOfLines={1}>{statusText}{showTtl ? ' · ' : ''}</Text> : null}
+        {showTtl ? (
+          <Pressable onPress={openTimer} hitSlop={6} style={styles.ttlTap} accessibilityLabel={t('Zeit für verschwindende Nachrichten ändern')}>
+            <TimerIcon size={11} color={colors.textMuted} />
+            <Text style={[styles.statusText, styles.ttlText]} numberOfLines={1}>
+              {t('Löschen nach')} <Text style={{color: ttlNow < TTL_DEFAULT ? accent : colors.accentText}}>{t(ttlLabel(ttlNow))}</Text>
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+    ) : null;
   const shieldColor = verifyState === 'changed' ? colors.warning : verifyState === 'verified' ? accent : colors.textSecondary;
   // echte Einzelchats: Prüfen geht erst, wenn verschlüsselt (sonst gibt es keine Schlüssel zum Vergleichen)
   const showBanner = verifyState !== 'verified' && !chat.isGroup && !pending && !ended && (!isReal || e2eOn || verifyState === 'changed');
@@ -1573,24 +1609,7 @@ export default function ConversationScreen({route, navigation}: Props) {
           {prepVideos.map(v => (
             <VideoPrepBubble key={v.name} v={v} accent={accent} onCancel={() => cancelVideo(v.name)} />
           ))}
-          {isReal && !pending && !ended ? (
-            // „OK“ blendet den Hinweis aus (User 14.10.); ändert sich die Zeit, kommt er wieder
-            (live.ttl ?? TTL_DEFAULT) === live.ttlAck ? undefined : (
-              <View style={[styles.timerPill, (live.ttl ?? TTL_DEFAULT) < TTL_DEFAULT && {borderColor: accent + '88'}]}>
-                <TimerIcon size={14} color={accent} />
-                <Text style={styles.timerText}>{t('Nachrichten verschwinden nach {time}', {time: t(ttlLabel(live.ttl))})}</Text>
-                <Pressable onPress={openTimer} hitSlop={8} accessibilityLabel={t('Zeit für verschwindende Nachrichten ändern')}>
-                  <Text style={[styles.timerChange, {color: accent}]}>{t('ändern')}</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => messenger.setChatLook(chat.id, {ttlAck: live.ttl ?? TTL_DEFAULT})}
-                  hitSlop={8}
-                  accessibilityLabel={t('Hinweis ausblenden')}>
-                  <Text style={[styles.timerChange, {color: accent}]}>{t('OK')}</Text>
-                </Pressable>
-              </View>
-            )
-          ) : chat.disappearing ? (
+          {!isReal && chat.disappearing ? (
             <View style={styles.timerPill}>
               <TimerIcon size={14} color={accent} />
               <Text style={styles.timerText}>{t('Nachrichten verschwinden nach 24 h')}</Text>
@@ -2135,7 +2154,7 @@ export default function ConversationScreen({route, navigation}: Props) {
                 </View>
                 <View style={styles.optBody}>
                   <Text style={styles.optTitle}>{t('Prüf-Link einfügen')}</Text>
-                  <Text style={styles.optText}>{firstName} hat dir einen geschickt? Nachricht kopieren, dann hier tippen.</Text>
+                  <Text style={styles.optText}>{t('{name} hat dir einen geschickt? Nachricht kopieren, dann hier tippen.', {name: firstName})}</Text>
                 </View>
               </Pressable>
               <Pressable style={({pressed}) => [styles.opt, pressed && styles.pressed]} onPress={showQr}>
@@ -2335,7 +2354,10 @@ const styles = StyleSheet.create({
   nameShrink: {flexShrink: 1},
   official: {marginLeft: 7, backgroundColor: colors.neonGreen, color: colors.onNeon, fontSize: 10, fontWeight: '800', letterSpacing: 0.8, borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1.5, overflow: 'hidden'},
   statusText: {fontSize: 12.5, fontWeight: '600', marginLeft: 5},
-  statusPlain: {color: colors.textMuted, marginLeft: 0, marginTop: 3},
+  statusPlain: {color: colors.textMuted, marginLeft: 0, flexShrink: 1},
+  statusRow: {flexDirection: 'row', alignItems: 'center', marginTop: 3},
+  ttlTap: {flexDirection: 'row', alignItems: 'center', flexShrink: 0},
+  ttlText: {color: colors.textMuted, marginLeft: 4, fontWeight: '600'},
   phoneButton: {width: 40, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: 8},
   shieldButton: {
     width: 46,

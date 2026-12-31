@@ -48,7 +48,7 @@ async function step(name, fn) {
   const SLUG = 'earlytester-' + 'x9Kq2mZp7Lw4';
   const srv = spawn(process.execPath, ['server.js'], {
     cwd: path.join(__dirname, '..'),
-    env: {...process.env, CIPHER_PORT: String(PORT), CIPHER_DATA_DIR: DIR, CIPHER_UPDATES_DIR: DIR, CIPHER_FIREBASE_KEY: '/gibt/es/nicht', CIPHER_TESTER_PATH: SLUG},
+    env: {...process.env, CIPHER_PORT: String(PORT), CIPHER_DATA_DIR: DIR, CIPHER_SAVE_GAP: '0', CIPHER_UPDATES_DIR: DIR, CIPHER_FIREBASE_KEY: '/gibt/es/nicht', CIPHER_TESTER_PATH: SLUG},
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise(r => srv.stdout.once('data', r));

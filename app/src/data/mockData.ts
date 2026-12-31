@@ -72,6 +72,7 @@ export type Chat = {
   bg?: string; // Hintergrund dieses Chats
   ttlAck?: number; // Hinweis „Nachrichten verschwinden nach …“ für diese Zeit mit OK ausgeblendet (0.42)
   plainBubbles?: boolean; // Gruppe: Mitglieder NICHT in Kontaktfarbe (0.41)
+  noRead?: boolean; // keine Lesebestätigungen an diesen Chat/diese Gruppe senden (User 25.12.) – nur hier, das Gegenüber merkt nichts
   wiped?: {at: number; why: 'kill' | 'pin'}; // Gegenüber hat Totenkopf gedrückt / 3× falsche PIN (0.96) – drei Totenköpfe, bis man sie antippt
   handle?: string; // echter Username, wenn ein Spitzname angezeigt wird (wird beim Anzeigen ergänzt)
   nameColor?: string; // Kontaktfarbe (wird beim Anzeigen ergänzt)

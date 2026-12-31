@@ -6,9 +6,10 @@ import Svg, {Defs, Pattern, Polygon, Rect} from 'react-native-svg';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {t, dateLocale, deviceRegion} from '../lib/i18n';
 import {useAppState} from '../state/AppState';
-import {useHome, ackHomeAlarm, closeHomeAlarm, type AlarmDone} from '../home/homeStore';
+import {useHome, ackHomeAlarm, closeHomeAlarm, type AlarmDone, DEMO_ALARM, DEMO_MS, endAlarmDemo} from '../home/homeStore';
 import {navRef} from '../navigation/navRef';
 import type {HomeAlarm} from '../home/haRules';
+import {CodePad} from './HomeRules';
 
 // Das Add-on schreibt „<Gerät> geöffnet“ auf Deutsch – hier in der App-Sprache anzeigen (30.11.)
 // Titel kommen vom Add-on auf Deutsch (17.12.: auch Wasser/Rauch/Gas, vorher stand „Wasser:“ in der englischen App)
@@ -167,10 +168,87 @@ function useBlink(on: boolean) {
   return v;
 }
 
+// Probealarm aus „Deine ersten Schritte“ (29.12.): sieht aus wie der Einbruch-Alarm, schickt aber nichts und ruft niemanden an
+function DemoAlarm({at}: {at: number}) {
+  const insets = useSafeAreaInsets();
+  const blink = useBlink(true);
+  const [left, setLeft] = useState(Math.ceil(DEMO_MS / 1000));
+  useEffect(() => {
+    const iv = setInterval(() => {
+      const ms = at + DEMO_MS - Date.now();
+      if (ms <= 0) {
+        endAlarmDemo();
+      } else {
+        setLeft(Math.ceil(ms / 1000));
+      }
+    }, 250);
+    return () => clearInterval(iv);
+  }, [at]);
+  const region = deviceRegion();
+  const call = region === 'US' || region === 'CA' ? t('📞 911 anrufen') : region === 'DE' ? t('📞 110 Polizei') : t('📞 112 anrufen');
+  return (
+    <Modal visible transparent={false} animationType="fade" onRequestClose={endAlarmDemo}>
+      <View style={[styles.full, {paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24}]}>
+        <Stripes />
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.flash, {opacity: blink.interpolate({inputRange: [0, 1], outputRange: [0, 0.22]})}]} />
+        <Text style={styles.demoTag}>{t('TEST · endet in {n} s', {n: left})}</Text>
+        <View style={styles.ringOuter}>
+          <View style={styles.ring}>
+            <Text style={styles.big}>🚨</Text>
+          </View>
+        </View>
+        <Text style={styles.title}>{t('EINBRUCH-ALARM')}</Text>
+        <Text style={styles.sub}>{t('{n} geöffnet', {n: t('Haustür')})}</Text>
+        <Text style={styles.time}>{t('{t} Uhr · Alarmanlage an', {t: when(at)})}</Text>
+        <Pressable style={({pressed}) => [styles.btn, styles.btnW, pressed && styles.pressed]} onPress={endAlarmDemo}>
+          <Text style={styles.btnWText}>{t('Ich kümmere mich')}</Text>
+        </Pressable>
+        <Pressable style={({pressed}) => [styles.btn, styles.btnO, pressed && styles.pressed]} onPress={endAlarmDemo}>
+          <Text style={styles.btnOText}>{t('Fehlalarm – Sirene aus')}</Text>
+        </Pressable>
+        <View style={[styles.btn, styles.btnC, {opacity: 0.55}]}>
+          <Text style={styles.btnCText}>{call}</Text>
+        </View>
+        <Text style={styles.note}>{t('Nur ein Test auf deinem Handy. Es wird niemand angerufen oder benachrichtigt.')}</Text>
+        <Pressable onPress={endAlarmDemo} hitSlop={10}>
+          <Text style={styles.link}>{t('Test beenden')}</Text>
+        </Pressable>
+      </View>
+    </Modal>
+  );
+}
+
 export function HomeAlarmHost() {
   const insets = useSafeAreaInsets();
-  const {alarm, fam} = useHome();
-  const {nameOf, username} = useAppState();
+  const {alarm, fam, st, bot, err} = useHome();
+  const {nameOf, username, messenger} = useAppState();
+  // Alarmo mit Code (24.12.): „Fehlalarm“ schaltet Alarmo unscharf – dafür erst den Code (Ziffernfeld hier im Vollbild, kein zweites Fenster)
+  const [codeOpen, setCodeOpen] = useState(false);
+  // 31.12. (Prüfung 0.158): erst wenn Alarmo wirklich unscharf ist, endet der Alarm (das Zuhause meldet es) – bei falschem Code läuft er weiter
+  const [codeAt, setCodeAt] = useState(0);
+  const [codeMsg, setCodeMsg] = useState('');
+  useEffect(() => {
+    if (!codeAt) {
+      return;
+    }
+    if (err?.e === 'cmd' && err.at >= codeAt) {
+      setCodeAt(0);
+      setCodeMsg(err.m === 'Code falsch' || err.m?.startsWith('Zu viele falsche Codes') ? t(err.m) : t('Befehl hat nicht geklappt'));
+      return;
+    }
+    const tm = setTimeout(() => {
+      setCodeAt(0);
+      setCodeMsg(t('Keine Antwort – nochmal tippen'));
+    }, 15e3);
+    return () => clearTimeout(tm);
+  }, [codeAt, err]);
+  const alarmId = alarm?.id;
+  useEffect(() => {
+    setCodeAt(0);
+    setCodeMsg('');
+    setCodeOpen(false);
+  }, [alarmId]);
+  const ao = st?.items.find(i => i.id === 'thx.alarm' && i.via === 'alarmo');
   // „Nur Meldungen“ darf sich kümmern, aber keinen Fehlalarm melden (Sirene aus) – Sicherheitsprüfung 19.11.
   const family = fam?.list.find(m => m.u === username.toLowerCase())?.r !== 'msg';
   const ack = useAck();
@@ -183,6 +261,9 @@ export function HomeAlarmHost() {
   }, [alarm, lv2]);
   if (!alarm) {
     return null;
+  }
+  if (alarm.id === DEMO_ALARM) {
+    return <DemoAlarm at={alarm.at} />;
   }
   if (alarm.k === 'entry') {
     return <EntryAlarm alarm={alarm} family={family} />;
@@ -198,9 +279,10 @@ export function HomeAlarmHost() {
       <Modal visible transparent animationType="fade" onRequestClose={closeHomeAlarm}>
         <Pressable style={styles.dim} onPress={closeHomeAlarm} />
         <View style={[styles.warn, {top: insets.top + 14}]}>
-          <Text style={styles.warnKicker}>{alarm.k === 'warn' ? t('AMTLICHE WARNUNG') : alarm.k === 'mon' ? t('ÜBERWACHUNG · 3× GEPRÜFT') : t('GEFAHR IM HAUS')}</Text>
+          <Text style={styles.warnKicker}>{alarm.k === 'warn' ? t('AMTLICHE WARNUNG') : alarm.k === 'mon' ? t('ÜBERWACHUNG · 3× GEPRÜFT') : alarm.k === 'upd' ? t('HOME ASSISTANT · UPDATE') : t('GEFAHR IM HAUS')}</Text>
           <Text style={styles.warnTitle}>{'⚠️ ' + alarmName(alarm.n)}</Text>
           <Text style={styles.warnText}>{t('heute {t} Uhr', {t: when(alarm.at)})}</Text>
+          {alarm.hs ? <Text style={styles.houseLine}>{'🔊 ' + t('Radios und Sirene laufen im Haus')}</Text> : null}
           <View style={styles.warnBtns}>
             <Pressable style={({pressed}) => [styles.warnBtn, pressed && styles.pressed]} onPress={() => ack(alarm, 'me')}>
               <Text style={styles.warnBtnText}>{t('Erledigt')}</Text>
@@ -235,11 +317,30 @@ export function HomeAlarmHost() {
         <Text style={styles.title}>{burglar ? t('EINBRUCH-ALARM') : t('NOTFALL · ZUHAUSE')}</Text>
         <Text style={styles.sub}>{alarmName(alarm.n)}</Text>
         <Text style={styles.time}>{burglar ? t('{t} Uhr · Alarmanlage an', {t: when(alarm.at)}) : t('heute {t} Uhr', {t: when(alarm.at)})}</Text>
+        {alarm.hs ? <Text style={[styles.time, {marginTop: 6}]}>{'🔊 ' + t('Radios und Sirene laufen im Haus')}</Text> : null}
         <Pressable style={({pressed}) => [styles.btn, styles.btnW, pressed && styles.pressed]} onPress={() => ack(alarm, 'me')}>
           <Text style={styles.btnWText}>{t('Ich kümmere mich')}</Text>
         </Pressable>
-        {family ? (
-          <Pressable style={({pressed}) => [styles.btn, styles.btnO, pressed && styles.pressed]} onPress={() => ack(alarm, 'false')}>
+        {codeOpen && ao ? (
+          <View style={styles.codeBox}>
+            <CodePad
+              light
+              title={t('Code für Alarmo – ausschalten')}
+              onCancel={() => setCodeOpen(false)}
+              onDone={code => {
+                setCodeOpen(false);
+                if (bot) {
+                  setCodeMsg('');
+                  setCodeAt(Date.now());
+                  messenger.sendHome(bot, {t: 'ha-arm', on: false, code});
+                }
+              }}
+            />
+          </View>
+        ) : null}
+        {codeAt || codeMsg ? <Text style={[styles.time, {marginTop: 8}]}>{codeAt ? t('Code wird geprüft …') : codeMsg}</Text> : null}
+        {family && !codeOpen && !codeAt ? (
+          <Pressable style={({pressed}) => [styles.btn, styles.btnO, pressed && styles.pressed]} onPress={() => (burglar && ao && (ao.code ?? 0) >= 1 ? setCodeOpen(true) : ack(alarm, 'false'))}>
             <Text style={styles.btnOText}>{burglar ? t('Fehlalarm – Sirene aus') : t('Fehlalarm')}</Text>
           </Pressable>
         ) : null}
@@ -319,6 +420,9 @@ export function HomeAlarmCard({hal, time}: {hal: HomeAlarm; time: string}) {
 }
 
 const styles = StyleSheet.create({
+  demoTag: {color: '#1a0e00', backgroundColor: '#fff', fontSize: 14, fontWeight: '900', letterSpacing: 0.6, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 999, overflow: 'hidden', alignSelf: 'center', marginBottom: 14},
+  houseLine: {color: '#1a0e00', fontSize: 13.5, fontWeight: '700', marginTop: -4, marginBottom: 12, backgroundColor: 'rgba(0,0,0,0.08)', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, overflow: 'hidden'},
+  codeBox: {alignSelf: 'stretch', marginHorizontal: 24, marginTop: 10, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 20, padding: 16},
   full: {flex: 1, backgroundColor: '#c01414', paddingHorizontal: 24, alignItems: 'stretch'},
   entryBg: {backgroundColor: '#d9822b'},
   entryKicker: {color: '#fff', fontSize: 13, fontWeight: '900', letterSpacing: 2, textAlign: 'center'},

@@ -7,7 +7,8 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {colors, isGlass, isGlas} from '../theme/colors';
 import {t, dateLocale} from '../lib/i18n';
 import {askConfirm} from './ConfirmSheet';
-import {ENTRY_OPTS, EXIT_OPTS, RULE_INFO, RULE_LEVEL, RULE_ORDER, WX_DEFAULT, WX_INFO, WX_ORDER, hhmm, type AlarmCfg, type ArmMode, type HaRule, type HaRulesView} from '../home/haRules';
+import {GearIcon} from './icons';
+import {ENTRY_OPTS, EXIT_OPTS, HOUSE_SOUND, RULE_INFO, RULE_LEVEL, RULE_ORDER, WX_DEFAULT, WX_INFO, WX_ORDER, hhmm, type AlarmCfg, type ArmMode, type HaRule, type HaRulesView, type RuleKind, type SndRes} from '../home/haRules';
 import type {HaItem} from '../home/haModel';
 
 // Zuhause (03.11.): Knopf für die Alarmanlage (Entwurf docs/entwuerfe/zuhause-alarmknopf.png) und die Seite
@@ -22,9 +23,12 @@ const timeOf = (ms: number) => {
 
 // ---------- Alarmanlage: Ein- und Ausschalten nur mit 3 s halten (User 03.11.), beim Einschalten vorher Hinweis, wenn etwas offen ist
 const HOLD_MS = 3000;
-function useArm(item: HaItem, openNow: HaItem[], me: string, nameOf: (u: string) => string, onArm: (on: boolean, m?: ArmMode) => void) {
+function useArm(item: HaItem, openNow: HaItem[], me: string, nameOf: (u: string) => string, onArm: (on: boolean, m?: ArmMode, code?: string) => void, failed = 0) {
   const on = item.st === 'on';
-  const [pending, setPending] = useState<{on: boolean; at: number; m?: ArmMode} | null>(null);
+  const [pending, setPending] = useState<{on: boolean; at: number; m?: ArmMode; code?: string} | null>(null);
+  // Alarmo (24.12.): will es einen Code, erst das Ziffernfeld – der Code bleibt nur bis zur Antwort im Speicher
+  const [codeFor, setCodeFor] = useState<{on: boolean; m?: ArmMode} | null>(null);
+  const alarmo = item.via === 'alarmo';
   const fill = useRef(new Animated.Value(0)).current;
   const armRef = useRef(onArm);
   armRef.current = onArm;
@@ -39,19 +43,52 @@ function useArm(item: HaItem, openNow: HaItem[], me: string, nameOf: (u: string)
       setPending(null);
       return;
     }
-    const again = setTimeout(() => armRef.current(pending.on, pending.m), 6000);
+    // mit Code nicht nachschicken – war er falsch, käme die Fehlermeldung doppelt
+    const again = pending.code ? undefined : setTimeout(() => armRef.current(pending.on, pending.m), 6000);
     const giveUp = setTimeout(() => setPending(null), 20000);
     return () => {
       clearTimeout(again);
       clearTimeout(giveUp);
     };
   }, [pending, on]);
-  const go = (next: boolean, m?: ArmMode) => {
-    setPending({on: next, at: Date.now(), m});
-    onArm(next, m);
+  // Alarmo hat abgelehnt (z. B. Code falsch): nicht weiter „…“ zeigen
+  useEffect(() => {
+    if (failed) {
+      setPending(null);
+    }
+  }, [failed]);
+  const go = (next: boolean, m?: ArmMode, code?: string) => {
+    if (alarmo && !code && (item.code ?? 0) >= (next ? 2 : 1)) {
+      setTimeout(() => setCodeFor({on: next, m}), 450); // iOS: nach einer Auswahl erst kurz warten
+      return;
+    }
+    setPending({on: next, at: Date.now(), m, code});
+    onArm(next, m, code);
+  };
+  const submitCode = (code: string) => {
+    const c = codeFor;
+    setCodeFor(null);
+    if (c) {
+      go(c.on, c.m, code);
+    }
   };
   // 19.12. (Entwurf docs/entwuerfe/alarm-modi.png): gibt es Bewegungsmelder (mo), erst fragen: Nacht oder Abwesend
   const arm = () => {
+    if (alarmo) {
+      // nur die Modi, die Alarmo kann (Abwesend / Zuhause / Nacht)
+      const ms = (item.ams ?? 'away').split(',') as ArmMode[];
+      if (ms.length === 1) {
+        checkOpen(ms[0]);
+        return;
+      }
+      const lab: Record<string, string> = {away: t('🚶 Abwesend'), home: t('🏠 Zuhause'), night: t('🌙 Nacht')};
+      askConfirm({
+        title: t('Wie scharf schalten?'),
+        text: t('Alarmo-Modus wählen.'),
+        actions: [...ms.map(m => ({label: lab[m], onPress: () => setTimeout(() => checkOpen(m), 450)})), {label: t('Abbrechen'), style: 'cancel' as const}],
+      });
+      return;
+    }
     if (!item.mo) {
       checkOpen();
       return;
@@ -112,7 +149,7 @@ function useArm(item: HaItem, openNow: HaItem[], me: string, nameOf: (u: string)
     return () => clearInterval(iv);
   }, [counting]);
   const left = counting ? Math.max(0, Math.ceil(((item.till as number) - Date.now()) / 1000)) : 0;
-  return {on, busy, fill, holdStart, holdEnd, who, since, left};
+  return {on, busy, fill, holdStart, holdEnd, who, since, left, codeFor, submitCode, cancelCode: () => setCodeFor(null)};
 }
 export function ArmButton({item, openNow, me, nameOf, onArm}: {item: HaItem; openNow: HaItem[]; me: string; nameOf: (u: string) => string; onArm: (on: boolean, m?: ArmMode) => void}) {
   const {on, busy, fill, holdStart, holdEnd, who, since} = useArm(item, openNow, me, nameOf, onArm);
@@ -146,8 +183,8 @@ export function ArmButton({item, openNow, me, nameOf, onArm}: {item: HaItem; ope
 // aus = dunkelrot, an = knallig rot und leuchtend; beim Halten füllt sich das Schild von unten
 const SHIELD = 'M48 4 L88 18 V52 C88 78 70 96 48 106 C26 96 8 78 8 52 V18 Z';
 // readOnly (18.11.): „Nur Meldungen“ sieht den Zustand, kann aber nicht schalten
-export function ArmShield({item, openNow, me, nameOf, onArm, readOnly}: {item: HaItem; openNow: HaItem[]; me: string; nameOf: (u: string) => string; onArm: (on: boolean, m?: ArmMode) => void; readOnly?: boolean}) {
-  const {on, busy, fill, holdStart, holdEnd, left} = useArm(item, openNow, me, nameOf, onArm);
+export function ArmShield({item, openNow, me, nameOf, onArm, readOnly, failed}: {item: HaItem; openNow: HaItem[]; me: string; nameOf: (u: string) => string; onArm: (on: boolean, m?: ArmMode, code?: string) => void; readOnly?: boolean; failed?: number}) {
+  const {on, busy, fill, holdStart, holdEnd, left, codeFor, submitCode, cancelCode} = useArm(item, openNow, me, nameOf, onArm, failed);
   const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
   const [p, setP] = useState(0);
   useEffect(() => {
@@ -195,14 +232,25 @@ export function ArmShield({item, openNow, me, nameOf, onArm, readOnly}: {item: H
       <Text style={[styles.shTitle, !on && styles.shOffText]}>ALARM</Text>
       <Text style={[styles.shState, !on && styles.shOffText]}>{busy ? '…' : left ? clock : on ? 'ACTIVE' : 'OFF'}</Text>
       {/* 19.12.: Modus bzw. was gerade läuft (Zeit zum Rausgehen / Eingangstür offen) */}
-      {on && item.am ? <Text style={styles.shMode}>{left ? (item.ent ? t('Tür offen') : t('Rausgehen')) : item.am === 'away' ? t('ABWESEND') : t('NACHT')}</Text> : null}
+      {on && (item.am || left) ? <Text style={styles.shMode}>{left ? (item.ent ? t('Tür offen') : t('Rausgehen')) : item.am === 'away' ? t('ABWESEND') : item.am === 'home' ? t('ZUHAUSE') : t('NACHT')}</Text> : null}
       {readOnly ? null : <Text style={styles.shSub}>{t('3 Sek. halten')}</Text>}
+      {item.via === 'alarmo' ? <Text style={styles.shVia}>{t('ÜBER ALARMO')}</Text> : null}
+      <Modal visible={!!codeFor} transparent animationType="slide" onRequestClose={cancelCode}>
+        <Pressable style={styles.dim} onPress={cancelCode} />
+        {codeFor ? (
+          <View style={styles.sheet}>
+            <CodePad title={codeFor.on ? t('Code für Alarmo – scharf schalten') : t('Code für Alarmo – ausschalten')} onDone={submitCode} onCancel={cancelCode} />
+          </View>
+        ) : null}
+      </Modal>
     </Pressable>
   );
 }
 
 // ---------- Übersicht der Regeln
-export function RulesPage({view, me, nameOf: nameOf0, doors, motions = [], onSave}: {view: HaRulesView | null; me: string; nameOf: (u: string) => string; doors: HaItem[]; motions?: HaItem[]; onSave: (rules: HaRule[], ac?: AlarmCfg) => void}) {
+// house (25.12., Entwurf docs/entwuerfe/alarm-im-haus.png): was im Haus mitspielt (Radios aus der Durchsage-Liste, Sirenen aus dem Stand)
+export type HouseDevs = {radios: string[]; sirens: string[]; snd: {k: RuleKind; at: number; res?: SndRes} | null; onTest: (k: RuleKind) => void};
+export function RulesPage({view, me, nameOf: nameOf0, doors, motions = [], house, onSave}: {view: HaRulesView | null; me: string; nameOf: (u: string) => string; doors: HaItem[]; motions?: HaItem[]; house?: HouseDevs; onSave: (rules: HaRule[], ac?: AlarmCfg) => void}) {
   const nameOf = (u: string) => (u === me ? t('Du') : nameOf0(u));
   const [edit, setEdit] = useState<HaRule | null>(null);
   const [acOpen, setAcOpen] = useState(false);
@@ -270,6 +318,14 @@ export function RulesPage({view, me, nameOf: nameOf0, doors, motions = [], onSav
         <View style={{flex: 1}}>
           <Text style={[styles.liTitle, none && styles.muted]}>{info.icon + '  ' + t(info.n)}</Text>
           {sub ? <Text style={styles.liSub}>{sub}</Text> : null}
+          {house && HOUSE_SOUND.includes(r.k) && r.snd !== false && !none ? (
+            <View style={styles.loudTag}>
+              <Text style={styles.loudText}>🔊</Text>
+              <Text style={styles.loudText} numberOfLines={1}>
+                {t('Auch im Haus laut')}
+              </Text>
+            </View>
+          ) : null}
           {none ? <Text style={styles.liSub}>{r.k === 'weather' || r.k === 'disaster' ? t('in Home Assistant noch nicht eingerichtet') : t('noch kein passendes Gerät')}</Text> : null}
           <View style={styles.who}>
             {r.u.length ? (
@@ -322,11 +378,95 @@ export function RulesPage({view, me, nameOf: nameOf0, doors, motions = [], onSav
       </Modal>
       <Modal visible={!!edit} transparent animationType="slide" onRequestClose={() => setEdit(null)}>
         <Pressable style={styles.dim} onPress={() => setEdit(null)} />
-        {edit ? <RuleSheet rule={edit} view={view} me={me} admin={admin} nameOf={nameOf} doors={doors} onSave={save} /> : null}
+        {edit ? <RuleSheet rule={edit} view={view} me={me} admin={admin} nameOf={nameOf} doors={doors} house={house} onSave={save} /> : null}
       </Modal>
     </>
   );
 }
+
+// Ziffernfeld für den Code von Alarmo (24.12.): auch im Vollbild-Alarm (dort ohne eigenes Fenster, iOS: kein zweites Modal)
+export function CodePad({title, onDone, onCancel, light}: {title: string; onDone: (code: string) => void; onCancel: () => void; light?: boolean}) {
+  const [code, setCode] = useState('');
+  const insets = useSafeAreaInsets();
+  const key = (k: string) => (k === '⌫' ? setCode(c => c.slice(0, -1)) : setCode(c => (c.length < 12 ? c + k : c)));
+  const tc = light ? '#fff' : colors.textPrimary;
+  return (
+    <View style={{paddingBottom: light ? 0 : insets.bottom + 16}}>
+      <Text style={[styles.padTitle, {color: tc}]}>{title}</Text>
+      <Text style={[styles.padDots, {color: tc}]}>{code ? '●'.repeat(code.length) : ' '}</Text>
+      <View style={styles.padGrid}>
+        {['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map((k, i) =>
+          k ? (
+            <Pressable key={i} onPress={() => key(k)} style={({pressed}) => [styles.padKey, light && styles.padKeyLight, pressed && {opacity: 0.6}]}>
+              <Text style={[styles.padKeyText, {color: tc}]}>{k}</Text>
+            </Pressable>
+          ) : (
+            <View key={i} style={[styles.padKey, styles.padKeyEmpty]} />
+          ),
+        )}
+      </View>
+      <Pressable disabled={!code} onPress={() => onDone(code)} style={({pressed}) => [styles.padGo, !code && {opacity: 0.45}, pressed && {opacity: 0.7}]}>
+        <Text style={styles.padGoText}>{t('Bestätigen')}</Text>
+      </Pressable>
+      <Pressable onPress={onCancel} hitSlop={8}>
+        <Text style={[styles.padCancel, {color: tc}]}>{t('Abbrechen')}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+// Zahnrad direkt links neben dem Alarm-Schild (User 24.12.: „die Einstellung muss neben das Alarmschild“, gleicher Knopf wie oben
+// auf der Chat-Seite): öffnet „Zeiten & Sensoren“. Nur der Verwalter, nur mit Add-on ab 1.24.0 (view.ac).
+// Gespeichert ist es, sobald eine neuere Fassung der Regeln kommt; sonst nach 6 s noch einmal schicken (Nachhol-Weg wie RulesPage).
+export function AlarmCfgButton({view, me, doors, motions, onSave}: {view: HaRulesView | null; me: string; doors: HaItem[]; motions: HaItem[]; onSave: (rules: HaRule[], ac: AlarmCfg) => void}) {
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState<{v: number; rules: HaRule[]; ac: AlarmCfg} | null>(null);
+  const saveRef = useRef(onSave);
+  saveRef.current = onSave;
+  const newer = !!view && !!saving && view.v > saving.v;
+  useEffect(() => {
+    if (!saving || newer) {
+      setSaving(null);
+      return;
+    }
+    const again = setTimeout(() => saveRef.current(saving.rules, saving.ac), 6000);
+    const giveUp = setTimeout(() => setSaving(null), 20000);
+    return () => {
+      clearTimeout(again);
+      clearTimeout(giveUp);
+    };
+  }, [saving, newer]);
+  if (!view?.ac || view.admin !== me) {
+    return null;
+  }
+  const ac = view.ac;
+  return (
+    <>
+      <Pressable onPress={() => setOpen(true)} hitSlop={14} accessibilityRole="button" accessibilityLabel={t('Alarmanlage: Zeiten & Sensoren')} style={({pressed}) => [styles.gearBox, pressed && styles.gearPressed]}>
+        <GearIcon size={13} color={GEAR_BAR} />
+      </Pressable>
+      <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
+        <Pressable style={styles.dim} onPress={() => setOpen(false)} />
+        {open ? (
+          <AlarmCfgSheet
+            cfg={ac}
+            doors={doors}
+            motions={motions}
+            onSave={c => {
+              const next = {...c, set: 1 as const};
+              setSaving({v: view.v, rules: view.rules, ac: next});
+              onSave(view.rules, next);
+              setOpen(false);
+            }}
+          />
+        ) : null}
+      </Modal>
+    </>
+  );
+}
+// wie HeaderMenu: Glas-Optiken Kästchen in Akzentfarbe, Neon dunkler Knopf mit grünem Zahnrad
+const GEAR_BG = colors.glass ? colors.neonGreen : colors.surface;
+const GEAR_BAR = colors.glass ? colors.onNeon : colors.neonGreen;
 
 // Einstellungen der Alarmanlage (19.12.): Zeit zum Rausgehen („Abwesend“), Zeit zum Ausschalten + welche Türen sie bekommen,
 // welche Bewegungsmelder bei „Abwesend“ mitzählen (Haustiere!)
@@ -343,8 +483,8 @@ function AlarmCfgSheet({cfg, doors, motions, onSave}: {cfg: AlarmCfg; doors: HaI
     </View>
   );
   const tog = (key: 'entryIds' | 'motionOff', id: string) => setC(x => ({...x, [key]: x[key].includes(id) ? x[key].filter(y => y !== id) : [...x[key], id]}));
-  const sw = (on: boolean) => (
-    <View style={[styles.sw, on && styles.swOn]}>
+  const sw = (on: boolean, red?: boolean) => (
+    <View style={[styles.sw, red && styles.swRed, on && styles.swOn]}>
       <View style={[styles.swKnob, on && styles.swKnobOn]} />
     </View>
   );
@@ -374,14 +514,15 @@ function AlarmCfgSheet({cfg, doors, motions, onSave}: {cfg: AlarmCfg; doors: HaI
         ) : null}
         {motions.length ? (
           <>
-            <Text style={styles.lbl}>{t('BEWEGUNGSMELDER BEI „ABWESEND“')}</Text>
+            <Text style={styles.lbl}>{t('BEWEGUNGSMELDER')}</Text>
+            <Text style={styles.cfgHint}>{t('Gilt nur bei „Abwesend“. Bei „Nacht“ löst Bewegung nie Alarm aus.')}</Text>
             {motions.map(d => (
               <Pressable key={d.id} style={styles.cfgRow} onPress={() => tog('motionOff', d.id)}>
-                <Text style={styles.cfgName}>{'🏃  ' + d.n}</Text>
-                {sw(!c.motionOff.includes(d.id))}
+                <Text style={styles.cfgName}>{'🏃  ' + t('{name} löst Alarm aus', {name: d.n})}</Text>
+                {sw(!c.motionOff.includes(d.id), true)}
               </Pressable>
             ))}
-            <Text style={styles.cfgHint}>{t('Haustier zu Hause? Bewegungsmelder in seinen Räumen ausschalten.')}</Text>
+            <Text style={styles.cfgHint}>{t('Grün = ja, Rot = nein. Haustier zu Hause? Melder in seinem Raum auf Rot stellen.')}</Text>
           </>
         ) : null}
         <Pressable style={({pressed}) => [styles.save, pressed && {opacity: 0.85}]} onPress={() => onSave(c)}>
@@ -392,7 +533,7 @@ function AlarmCfgSheet({cfg, doors, motions, onSave}: {cfg: AlarmCfg; doors: HaI
   );
 }
 
-function RuleSheet({rule, view, me, admin, nameOf, doors, onSave}: {rule: HaRule; view: HaRulesView; me: string; admin: boolean; nameOf: (u: string) => string; doors: HaItem[]; onSave: (r: HaRule) => void}) {
+function RuleSheet({rule, view, me, admin, nameOf, doors, house, onSave}: {rule: HaRule; view: HaRulesView; me: string; admin: boolean; nameOf: (u: string) => string; doors: HaItem[]; house?: HouseDevs; onSave: (r: HaRule) => void}) {
   const [r, setR] = useState<HaRule>(rule);
   const insets = useSafeAreaInsets();
   const info = RULE_INFO[r.k];
@@ -493,6 +634,7 @@ function RuleSheet({rule, view, me, admin, nameOf, doors, onSave}: {rule: HaRule
             </View>
           </>
         ) : null}
+        {house && HOUSE_SOUND.includes(r.k) ? <HouseSection r={r} admin={admin} house={house} onToggle={() => setR(x => ({...x, snd: x.snd === false ? undefined : false}))} /> : null}
         <Pressable style={({pressed}) => [styles.save, pressed && {opacity: 0.8}]} onPress={() => onSave(r)}>
           <Text style={styles.saveText}>{t('Speichern')}</Text>
         </Pressable>
@@ -501,7 +643,90 @@ function RuleSheet({rule, view, me, admin, nameOf, doors, onSave}: {rule: HaRule
   );
 }
 
+// „Im Haus“ im Regel-Fenster (25.12.): Schalter „Auch im Haus laut“ (nur Verwalter) + Probealarm 3 Sek. leise
+const HOUSE_TEXT: Partial<Record<RuleKind, string>> = {
+  alarm: 'Radios und Sirene spielen den Einbruch-Ton, bis sich jemand kümmert oder die Alarmanlage ausgeschaltet wird – auch nachts, auch wenn alle Handys lautlos sind.',
+  water: 'Radios und Sirene spielen den Wasser-Ton, bis sich jemand kümmert oder der Melder wieder trocken ist – auch nachts, auch wenn alle Handys lautlos sind.',
+  smoke: 'Radios und Sirene spielen den Feuer-Ton, bis sich jemand kümmert oder der Melder wieder Ruhe gibt – auch nachts, auch wenn alle Handys lautlos sind.',
+};
+function HouseSection({r, admin, house, onToggle}: {r: HaRule; admin: boolean; house: HouseDevs; onToggle: () => void}) {
+  const on = r.snd !== false;
+  const [now, setNow] = useState(Date.now());
+  const snd = house.snd?.k === r.k ? house.snd : null;
+  const waiting = !!snd && !snd.res && now - snd.at < 15000;
+  useEffect(() => {
+    if (!snd || snd.res) {
+      return;
+    }
+    const iv = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(iv);
+  }, [snd]);
+  const devs = [...house.radios.map(n => '📻 ' + n), ...house.sirens.map(n => '🚨 ' + n)];
+  const res = snd?.res;
+  const resText = !snd
+    ? ''
+    : waiting
+      ? t('Spielt …')
+      : !res
+        ? t('Keine Antwort vom Zuhause – bitte nochmal tippen.')
+        : res.deny
+          ? t('Den Probealarm darf nur der Verwalter auslösen.')
+          : res.busy
+            ? t('Gerade läuft ein echter Alarm – kein Probealarm.')
+            : res.ok.length
+              ? t('Gespielt auf: {list}', {list: res.ok.join(', ')}) + (res.no.length ? '\n' + t('Nicht erreicht: {list}', {list: res.no.join(', ')}) : '')
+              : t('Nichts hat gespielt. Radios und Sirene prüfen (Strom, WLAN).');
+  return (
+    <>
+      <Text style={styles.lbl}>{t('IM HAUS')}</Text>
+      <Pressable disabled={!admin} onPress={onToggle} style={[styles.houseBox, !admin && {opacity: 0.6}]}>
+        <View style={{flex: 1}}>
+          <Text style={styles.liTitle}>{t('Auch im Haus laut')}</Text>
+          <Text style={styles.liSub}>{t(HOUSE_TEXT[r.k] ?? '')}</Text>
+          <Text style={styles.houseDevs}>{devs.length ? devs.join(' · ') : t('Noch kein Radio und keine Sirene gefunden.')}</Text>
+        </View>
+        <View style={[styles.sw, on && styles.swOn, {marginLeft: 10}]}>
+          <View style={[styles.swKnob, on && styles.swKnobOn]} />
+        </View>
+      </Pressable>
+      {!admin ? <Text style={styles.segHint}>{t('Ändern kann nur der Verwalter.')}</Text> : null}
+      {admin && devs.length ? (
+        <View style={[styles.houseBox, {marginTop: 8}]}>
+          <View style={{flex: 1}}>
+            <Text style={styles.liTitle}>{t('Probealarm')}</Text>
+            <Text style={styles.liSub}>{t('3 Sek. leise über Radios und Sirene. So prüfst du, ob alles im Haus mitspielt.')}</Text>
+            {resText ? <Text style={[styles.houseDevs, res && !res.ok.length && !waiting && {color: '#ff9128'}]}>{resText}</Text> : null}
+          </View>
+          <Pressable disabled={waiting} onPress={() => house.onTest(r.k)} style={({pressed}) => [styles.testBtn, (pressed || waiting) && {opacity: 0.6}]}>
+            <Text style={styles.testText}>{t('Testen')}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </>
+  );
+}
+
 const styles = StyleSheet.create({
+  // Rahmen am View statt am Text (Android schnitt das letzte Wort ab, wenn der Text selbst den Rahmen trug)
+  loudTag: {flexDirection: 'row', gap: 5, alignSelf: 'flex-start', marginTop: 5, borderWidth: 1, borderColor: 'rgba(255,145,40,0.55)', borderRadius: 8, paddingHorizontal: 7, paddingVertical: 2},
+  loudText: {color: '#ffc07a', fontSize: 11.5, fontWeight: '800'},
+  houseBox: {flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: colors.line, borderRadius: 14, padding: 12},
+  houseDevs: {color: colors.textPrimary, fontSize: 12.5, marginTop: 6, lineHeight: 18},
+  testBtn: {marginLeft: 10, borderWidth: 1.5, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 9},
+  testText: {color: colors.textPrimary, fontWeight: '800', fontSize: 14},
+  shVia: {position: 'absolute', bottom: -18, alignSelf: 'center', color: colors.textSecondary, fontSize: 10, fontWeight: '800', letterSpacing: 1.2},
+  padTitle: {fontSize: 17, fontWeight: '800', textAlign: 'center', marginTop: 4},
+  padDots: {fontSize: 22, letterSpacing: 6, textAlign: 'center', marginVertical: 12, minHeight: 30},
+  padGrid: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10},
+  padKey: {width: '31%', borderWidth: 1.5, borderColor: colors.line, borderRadius: 14, paddingVertical: 13, alignItems: 'center'},
+  padKeyLight: {borderColor: 'rgba(255,255,255,0.6)', paddingVertical: 8}, // im Vollbild-Alarm kompakter
+  padKeyEmpty: {borderWidth: 0},
+  padKeyText: {fontSize: 22, fontWeight: '700'},
+  padGo: {marginTop: 16, borderRadius: 14, backgroundColor: colors.neonGreen, paddingVertical: 14, alignItems: 'center'},
+  padGoText: {color: colors.onNeon, fontSize: 16, fontWeight: '900'},
+  padCancel: {textAlign: 'center', fontSize: 15, fontWeight: '700', marginTop: 14},
+  gearBox: {width: 19, height: 19, borderRadius: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: GEAR_BG, borderWidth: 1, borderColor: GEAR_BAR},
+  gearPressed: {opacity: 0.7, transform: [{scale: 0.95}]},
   shield: {width: 96, height: 110, alignItems: 'center', justifyContent: 'center', paddingBottom: 10},
   shSvg: {position: 'absolute', left: -10, top: -10},
   shTitle: {color: '#fff', fontSize: 15, fontWeight: '900', letterSpacing: 1.5},
@@ -562,6 +787,7 @@ const styles = StyleSheet.create({
   cfgName: {flex: 1, color: colors.textPrimary, fontSize: 15},
   sw: {width: 44, height: 26, borderRadius: 13, backgroundColor: colors.line, padding: 3},
   swOn: {backgroundColor: '#4CC777'},
+  swRed: {backgroundColor: '#FF453A'},
   swKnob: {width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff'},
   swKnobOn: {alignSelf: 'flex-end'},
 });

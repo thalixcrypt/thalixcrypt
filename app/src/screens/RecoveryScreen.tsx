@@ -12,7 +12,7 @@ import {setRecovery} from '../state/serverApi';
 import {makeRecoveryWords} from '../lib/recoveryWords';
 import {askConfirm} from '../components/ConfirmSheet';
 import {ChevronLeftIcon, CheckIcon, WarningIcon} from '../components/icons';
-import {t} from '../lib/i18n';
+import {getLang, t} from '../lib/i18n';
 import EyeButton from '../components/EyeButton';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Recovery'>;
@@ -22,7 +22,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Recovery'>;
 export default function RecoveryScreen({navigation}: Props) {
   const insets = useSafeAreaInsets();
   const {sessionToken} = useAppState();
-  const words = useMemo(makeRecoveryWords, []);
+  const words = useMemo(() => makeRecoveryWords(getLang()), []);
   const [wroteDown, setWroteDown] = useState(false);
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Djordje Pavlovic
-import React, {useEffect, useRef, useState} from 'react';
+import React, {createContext, useContext, useEffect, useRef, useState} from 'react';
 import {View, Text, TextInput, StyleSheet, Pressable, Modal, ScrollView, KeyboardAvoidingView} from 'react-native';
 import Svg, {Circle, Defs, Ellipse, LinearGradient, Path, RadialGradient, Rect, Rect as SvgRect, Stop} from 'react-native-svg';
 import {t} from '../lib/i18n';
@@ -197,6 +197,121 @@ function PadDisc({P, O}: {P: number; O: number}) {
   );
 }
 
+// Tasten als feste Bausteine außerhalb von RemoteSheet (23.12.): vorher wurden sie bei jeder Aktualisierung neu angelegt –
+// kam während des Drückens ein neuer Stand, ging der Tipp verloren. Was sie brauchen, kommt über RcCtx.
+type RcApi = {press: (k: string) => void; hold: (k: string) => void; ready: (k: string) => boolean; label: (k: string) => string; z: (n: number) => number};
+const RcCtx = createContext<RcApi>({press: () => {}, hold: () => {}, ready: () => false, label: k => k, z: n => n});
+
+// eine runde Taste; hitSlop: auch knapp daneben zählt (User 23.12.: immer die ganze Fläche)
+function K({k, size, label, children, style}: {k: string; size?: number; label?: string; children?: React.ReactNode; style?: object}) {
+  const rc = useContext(RcCtx);
+  const sz = size ?? rc.z(KEY);
+  return (
+    <Pressable
+      onPress={() => rc.press(k)}
+      onLongPress={() => rc.hold(k)}
+      delayLongPress={600}
+      hitSlop={rc.z(14)}
+      accessibilityLabel={rc.label(k)}
+      style={({pressed}) => [styles.key, {width: sz, height: sz, borderRadius: sz / 2}, !rc.ready(k) && styles.unready, pressed && styles.keyDown, style]}>
+      <Shine />
+      {children ?? <Text style={styles.keyText}>{label ?? rc.label(k)}</Text>}
+    </Pressable>
+  );
+}
+function Rect4({k, label, color, third}: {k: string; label?: string; color?: string; third?: boolean}) {
+  const rc = useContext(RcCtx);
+  return (
+    <Pressable onPress={() => rc.press(k)} onLongPress={() => rc.hold(k)} delayLongPress={600} hitSlop={4} accessibilityLabel={rc.label(k)}
+      style={({pressed}) => [styles.rect, third && styles.third, color ? [styles.color, {backgroundColor: color}] : null, !rc.ready(k) && styles.unready, pressed && styles.keyDown]}>
+      <Shine flat />
+      {label !== undefined ? <Text style={[styles.rectText, third && styles.numText]} numberOfLines={1}>{label}</Text> : null}
+    </Pressable>
+  );
+}
+function MedK({k, style, children}: {k: string; style: object | object[]; children?: React.ReactNode}) {
+  const rc = useContext(RcCtx);
+  return (
+    <Pressable onPress={() => rc.press(k)} onLongPress={() => rc.hold(k)} delayLongPress={600} hitSlop={rc.z(8)} accessibilityLabel={rc.label(k)}
+      style={({pressed}) => [styles.key, style, !rc.ready(k) && styles.unready, pressed && styles.keyDown]}>
+      <Shine flat />
+      {children ?? ICON[k]}
+    </Pressable>
+  );
+}
+// längliche Glas-Taste wie bei der Harmony (Seite 2); Farbtasten = dunkles Glas mit leuchtendem Farbstrich (User 05.11., Entwurf B)
+function Pill({k, label, color}: {k: string; label?: string; color?: string}) {
+  const rc = useContext(RcCtx);
+  return (
+    <Pressable onPress={() => rc.press(k)} onLongPress={() => rc.hold(k)} delayLongPress={600} hitSlop={4} accessibilityLabel={rc.label(k)}
+      style={({pressed}) => [styles.key, color ? styles.pillColor : styles.pill, !rc.ready(k) && styles.unready, pressed && styles.keyDown]}>
+      <Shine flat />
+      {color ? <View style={[styles.stripe, {backgroundColor: color, boxShadow: `0px 0px 8px ${color}`}]} /> : <Text style={styles.pillText} numberOfLines={1}>{label}</Text>}
+    </Pressable>
+  );
+}
+// Taste mit zwei Hälften (oben/unten) als EINE Fläche: welche Hälfte, ergibt sich aus der Tipp-Stelle (User 23.12.: immer die ganze Fläche)
+function Split({keys, h, style, children}: {keys: [string, string]; h: number; style: object | object[]; children: (sel: string | null) => React.ReactNode}) {
+  const rc = useContext(RcCtx);
+  const [sel, setSel] = useState<string | null>(null);
+  const ref = useRef<string | null>(null);
+  return (
+    <Pressable
+      style={style}
+      onPressIn={e => {
+        ref.current = keys[e.nativeEvent.locationY < h / 2 ? 0 : 1];
+        setSel(ref.current);
+      }}
+      onPressOut={() => setSel(null)}
+      onPress={() => ref.current && rc.press(ref.current)}
+      onLongPress={() => ref.current && rc.hold(ref.current)}
+      delayLongPress={600}
+      accessibilityLabel={keys.map(rc.label).join(' / ')}>
+      <View pointerEvents="none" style={styles.fill}>
+        {children(sel)}
+      </View>
+    </Pressable>
+  );
+}
+function Rocker({up, down, label}: {up: string; down: string; label: string}) {
+  const rc = useContext(RcCtx);
+  const {z} = rc;
+  return (
+    <Split keys={[up, down]} h={z(132)} style={[styles.rocker, {width: z(46), height: z(132), borderRadius: z(23)}]}>
+      {sel => (
+        <>
+          <Shine flat />
+          {[up, down].map((k, i) => (
+            <View key={k} style={[styles.rockHalf, !rc.ready(k) && styles.unready, sel === k && styles.rockDown]}>
+              <Text style={styles.rockSign}>{i ? '−' : '+'}</Text>
+            </View>
+          ))}
+          <Text style={[styles.rockLabel, {top: z(59)}]}>{label}</Text>
+        </>
+      )}
+    </Split>
+  );
+}
+function PlayPause() {
+  const rc = useContext(RcCtx);
+  const {z} = rc;
+  return (
+    <Split keys={['play', 'pause']} h={z(96)} style={[styles.key, styles.medMid, {width: z(56), height: z(96), borderRadius: z(18)}]}>
+      {sel => (
+        <>
+          <Shine flat />
+          {(['play', 'pause'] as const).map(k => (
+            <View key={k} style={[styles.medHalf, !rc.ready(k) && styles.unready, sel === k && styles.rockDown]}>
+              {ICON[k]}
+            </View>
+          ))}
+          <View style={styles.medLine} />
+        </>
+      )}
+    </Split>
+  );
+}
+
 export function RemoteSheet({view, open, bottom, onClose, onKey, onLearn, onDel, onAsk}: {
   view: RcView; open: boolean; bottom: number; onClose: () => void;
   onKey: (d: RcDev, k: string) => void; onLearn: (d: RcDev, k: string, n?: string) => void; onDel: (d: RcDev, k: string) => void; onAsk: () => void;
@@ -211,6 +326,8 @@ export function RemoteSheet({view, open, bottom, onClose, onKey, onLearn, onDel,
   const f = vp.w > 0 && vp.h > 0 ? Math.max(0.6, Math.min(1, (vp.w - OUT * 2) / FIT_W, vp.h / FIT_H)) : 1;
   const z = (n: number) => Math.round(n * f);
   const P = z(PAD);
+  const [padDir, setPadDir] = useState<string | null>(null);
+  const padDirRef = useRef<string | null>(null);
   const O = z(OK);
   const [num, setNum] = useState(false);
   const [learn, setLearn] = useState<Learn | null>(null);
@@ -319,39 +436,10 @@ export function RemoteSheet({view, open, bottom, onClose, onKey, onLearn, onDel,
   };
   const ready = (k: string) => canSend(view, target(k), k);
 
-  // eine runde Taste
-  const K = ({k, size, label, children, style}: {k: string; size?: number; label?: string; children?: React.ReactNode; style?: object}) => (
-    <Pressable
-      onPress={() => press(k)}
-      onLongPress={() => hold(k)}
-      delayLongPress={600}
-      accessibilityLabel={keyName(k, target(k))}
-      style={({pressed}) => [styles.key, {width: size ?? z(KEY), height: size ?? z(KEY), borderRadius: (size ?? z(KEY)) / 2}, !ready(k) && styles.unready, pressed && styles.keyDown, style]}>
-      <Shine />
-      {children ?? <Text style={styles.keyText}>{label ?? keyName(k)}</Text>}
-    </Pressable>
-  );
-  const Rect4 = ({k, label, color, third}: {k: string; label?: string; color?: string; third?: boolean}) => (
-    <Pressable onPress={() => press(k)} onLongPress={() => hold(k)} delayLongPress={600} accessibilityLabel={keyName(k)}
-      style={({pressed}) => [styles.rect, third && styles.third, color ? [styles.color, {backgroundColor: color}] : null, !ready(k) && styles.unready, pressed && styles.keyDown]}>
-      <Shine flat />
-      {label !== undefined ? <Text style={[styles.rectText, third && styles.numText]} numberOfLines={1}>{label}</Text> : null}
-    </Pressable>
-  );
-  const Rocker = ({up, down, label}: {up: string; down: string; label: string}) => (
-    <View style={[styles.rocker, {width: z(46), height: z(132), borderRadius: z(23)}]}>
-      <Shine flat />
-      {[up, down].map((k, i) => (
-        <Pressable key={k} onPress={() => press(k)} onLongPress={() => hold(k)} delayLongPress={600} accessibilityLabel={keyName(k, target(k))}
-          style={({pressed}) => [styles.rockHalf, !ready(k) && styles.unready, pressed && styles.rockDown]}>
-          <Text style={styles.rockSign}>{i ? '−' : '+'}</Text>
-        </Pressable>
-      ))}
-      <Text style={[styles.rockLabel, {top: z(59)}]} pointerEvents="none">{label}</Text>
-    </View>
-  );
+  // Pfeile nur Anzeige; getippt wird auf die ganze Scheibe, die Richtung ergibt sich aus der Lage zur Mitte
+  // (User 23.12.: man musste den Pfeil genau treffen)
   const Arrow = ({k, style, sym}: {k: string; style: object; sym: string}) => (
-    <Pressable onPress={() => press(k)} onLongPress={() => hold(k)} delayLongPress={600} hitSlop={6} accessibilityLabel={keyName(k)} style={({pressed}) => [styles.arrow, style, !ready(k) && styles.unready, pressed && styles.keyDown]}>
+    <View pointerEvents="none" style={[styles.arrow, style, !ready(k) && styles.unready, padDir === k && styles.keyDown]}>
       {GLAS ? (
         <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={G.text} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
           <Path d={{'▲': 'M6 15l6-6 6 6', '▼': 'M6 9l6 6 6-6', '◀': 'M15 6l-6 6 6 6', '▶': 'M9 6l6 6-6 6'}[sym] ?? ''} />
@@ -359,19 +447,20 @@ export function RemoteSheet({view, open, bottom, onClose, onKey, onLearn, onDel,
       ) : (
         <Text style={styles.arrowText}>{sym}</Text>
       )}
-    </Pressable>
+    </View>
   );
+  const dirAt = (x: number, y: number) => {
+    const dx = x - P / 2;
+    const dy = y - P / 2;
+    if (Math.hypot(dx, dy) > P / 2 + 6) {
+      return null; // Ecke außerhalb des Kreises
+    }
+    return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
+  };
 
   const devName = (d: RcDev) => (d === 'tv' ? 'TV' : d === 'sat' ? 'SAT' : t(RC_DEV_NAME[d]));
-  const MedK = ({k, style, children}: {k: string; style: object | object[]; children?: React.ReactNode}) => (
-    <Pressable onPress={() => press(k)} onLongPress={() => hold(k)} delayLongPress={600} accessibilityLabel={keyName(k)}
-      style={({pressed}) => [styles.key, style, !ready(k) && styles.unready, pressed && styles.keyDown]}>
-      <Shine flat />
-      {children ?? ICON[k]}
-    </Pressable>
-  );
   // eigene Taste (nach Name gesucht) als kleine Pille auf Seite 1; fehlt sie, bleibt der Platz leer, damit Stop mittig bleibt
-  const SatX = ({re, label, rec}: {re: RegExp; label: string; rec?: boolean}) => {
+  const satX = (re: RegExp, label: string, rec?: boolean) => {
     const c = custom.find(x => re.test(x.n));
     const st = {width: z(62), height: z(30), borderRadius: z(15), marginTop: 6};
     if (!c) {
@@ -398,7 +487,7 @@ export function RemoteSheet({view, open, bottom, onClose, onKey, onLearn, onDel,
       </View>
       <View style={[styles.devGrid, {width: z(232), gap: z(10)}]}>
         {(['tv', 'onkyo', 'sat', 'firetv'] as RcDev[]).map(d => (
-          <Pressable key={d} onPress={() => (view.devs[d] ? setDev(d) : say(d === 'firetv' ? t('Fire TV kommt im nächsten Schritt.') : t('Dieses Gerät kennt Home Assistant noch nicht.')))}
+          <Pressable key={d} hitSlop={z(5)} onPress={() => (view.devs[d] ? setDev(d) : say(d === 'firetv' ? t('Fire TV kommt im nächsten Schritt.') : t('Dieses Gerät kennt Home Assistant noch nicht.')))}
             style={[styles.key, styles.dev, {width: z(110), height: z(36), borderRadius: z(18)}, dev === d && styles.devOn, !view.devs[d] && styles.unready]}>
             <Shine flat />
             <Text style={[styles.devText, dev === d && {color: G.onNeon}]} numberOfLines={1}>{devName(d)}</Text>
@@ -419,6 +508,18 @@ export function RemoteSheet({view, open, bottom, onClose, onKey, onLearn, onDel,
           <Arrow k="down" sym="▼" style={{bottom: 4, left: (P - 40) / 2}} />
           <Arrow k="left" sym="◀" style={{left: 4, top: (P - 40) / 2}} />
           <Arrow k="right" sym="▶" style={{right: 4, top: (P - 40) / 2}} />
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPressIn={e => {
+              padDirRef.current = dirAt(e.nativeEvent.locationX, e.nativeEvent.locationY);
+              setPadDir(padDirRef.current);
+            }}
+            onPressOut={() => setPadDir(null)}
+            onPress={() => padDirRef.current && press(padDirRef.current)}
+            onLongPress={() => padDirRef.current && hold(padDirRef.current)}
+            delayLongPress={600}
+            accessibilityLabel={t('Pfeiltasten')}
+          />
           <Pressable onPress={() => press('ok')} onLongPress={() => hold('ok')} delayLongPress={600} accessibilityLabel="OK"
             style={({pressed}) => [styles.ok, {left: (P - O) / 2 - 1, top: (P - O) / 2 - 1, width: O, height: O, borderRadius: O / 2}, !ready('ok') && {opacity: 0.55}, pressed && styles.keyDown]}>
             <Shine />
@@ -450,35 +551,18 @@ export function RemoteSheet({view, open, bottom, onClose, onKey, onLearn, onDel,
       {/* Abspieltasten wie bei der Harmony: Mitte hoch (Abspielen/Pause), links/rechts Spulen, darunter Stop */}
       <View style={[styles.medArea, {gap: z(18)}]}>
         <MedK k="rew" style={[styles.medSide, {width: z(62), height: z(38), borderRadius: z(19)}]} />
-        <View style={[styles.key, styles.medMid, {width: z(56), height: z(96), borderRadius: z(18)}]}>
-          <Shine flat />
-          {(['play', 'pause'] as const).map(k => (
-            <Pressable key={k} onPress={() => press(k)} onLongPress={() => hold(k)} delayLongPress={600} accessibilityLabel={keyName(k)}
-              style={({pressed}) => [styles.medHalf, !ready(k) && styles.unready, pressed && styles.rockDown]}>
-              {ICON[k]}
-            </Pressable>
-          ))}
-          <View pointerEvents="none" style={styles.medLine} />
-        </View>
+        <PlayPause />
         <MedK k="ff" style={[styles.medSide, {width: z(62), height: z(38), borderRadius: z(19)}]} />
       </View>
       {/* SAT: eigene Tasten „tv weitere“ (heißt hier TV2) und „Aufnahme“ links/rechts neben Stop (User 06.11., Entwurf A docs/entwuerfe/sat-tasten.png) */}
       <View style={[styles.medArea, {gap: z(18)}]}>
-        {dev === 'sat' ? <SatX re={SAT_P1[0]} label="TV2" /> : null}
+        {dev === 'sat' ? satX(SAT_P1[0], 'TV2') : null}
         <MedK k="stop" style={[styles.medStop, {width: z(58), height: z(30), borderRadius: z(15)}]} />
-        {dev === 'sat' ? <SatX re={SAT_P1[1]} label="REC" rec /> : null}
+        {dev === 'sat' ? satX(SAT_P1[1], 'REC', true) : null}
       </View>
     </View>
   );
 
-  // längliche Glas-Taste wie bei der Harmony (Seite 2); Farbtasten = dunkles Glas mit leuchtendem Farbstrich (User 05.11., Entwurf B)
-  const Pill = ({k, label, color}: {k: string; label?: string; color?: string}) => (
-    <Pressable onPress={() => press(k)} onLongPress={() => hold(k)} delayLongPress={600} accessibilityLabel={keyName(k)}
-      style={({pressed}) => [styles.key, color ? styles.pillColor : styles.pill, !ready(k) && styles.unready, pressed && styles.keyDown]}>
-      <Shine flat />
-      {color ? <View style={[styles.stripe, {backgroundColor: color, boxShadow: `0px 0px 8px ${color}`}]} /> : <Text style={styles.pillText} numberOfLines={1}>{label}</Text>}
-    </Pressable>
-  );
   // Seite 2 im selben Harmony-Gehäuse (05.11., Entwurf B docs/entwuerfe/zuhause-fernbedienung-seite2.png)
   const page2 = (
     <View style={[styles.page1, styles.page2]} onLayout={e => setCaseS({w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height})}>
@@ -605,48 +689,51 @@ export function RemoteSheet({view, open, bottom, onClose, onKey, onLearn, onDel,
     </View>
   ) : null;
 
+  const rc: RcApi = {press, hold, ready, label: k => keyName(k, target(k)), z};
   return (
-    <Modal visible={open} transparent animationType="slide" onRequestClose={back}>
-      {/* Tastatur schiebt das Fenster hoch (Name der eigenen Taste war verdeckt, User 04.12.) */}
-      <KeyboardAvoidingView style={styles.kav} behavior="height">
-        <Pressable style={styles.dim} onPress={back} />
-        {/* Fernbedienung fast bildschirmhoch; Zahlen/Anlernen nur so hoch wie nötig (User 03.11.) */}
-        <View style={[styles.sheet, !overlay && styles.full, {paddingBottom: bottom + 12}]}>
-          <GlassBg />
-          <View style={styles.grab} />
-          {/* grüne Zurück-Taste (User 03.11., Entwurf docs/entwuerfe/zuhause-fernbedienung-zurueck.png): schließt erst Zahlen/Anlernen, dann die Fernbedienung */}
-          <View style={styles.head}>
-            <Pressable onPress={back} hitSlop={10} accessibilityLabel={t('Zurück')} style={({pressed}) => [styles.backBtn, GLAS && styles.backGlas, pressed && styles.keyDown]}>
-              <Shine />
-              <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={GLAS ? G.text : G.onNeon} strokeWidth={GLAS ? 2.4 : 3} strokeLinecap="round" strokeLinejoin="round">
-                <Path d="M15 5l-7 7 7 7" />
-              </Svg>
-            </Pressable>
-            <Text style={styles.title} numberOfLines={1}>
-              {t('Fernbedienung')} · {t(RC_DEV_NAME[dev])}
-            </Text>
-          </View>
-          <ScrollView style={[styles.scrollWide, overlay ? null : styles.grow]} onLayout={e => !overlay && setVp({w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height})} bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.scrollPad, overlay ? null : styles.grow]}>
-            {overlay ?? (page ? page2 : page1)}
-          </ScrollView>
-          {note ? <Text style={styles.note}>{note}</Text> : null}
-          {!overlay ? (
-            <View style={styles.foot}>
-              <Pressable hitSlop={10} onPress={() => setPage(0)} style={{opacity: page ? 1 : 0}} disabled={!page}>
-                <Text style={[styles.more, GLAS && styles.moreGlas]}>‹ {t('Zurück')}</Text>
+    <RcCtx.Provider value={rc}>
+      <Modal visible={open} transparent animationType="slide" onRequestClose={back}>
+        {/* Tastatur schiebt das Fenster hoch (Name der eigenen Taste war verdeckt, User 04.12.) */}
+        <KeyboardAvoidingView style={styles.kav} behavior="height">
+          <Pressable style={styles.dim} onPress={back} />
+          {/* Fernbedienung fast bildschirmhoch; Zahlen/Anlernen nur so hoch wie nötig (User 03.11.) */}
+          <View style={[styles.sheet, !overlay && styles.full, {paddingBottom: bottom + 12}]}>
+            <GlassBg />
+            <View style={styles.grab} />
+            {/* grüne Zurück-Taste (User 03.11., Entwurf docs/entwuerfe/zuhause-fernbedienung-zurueck.png): schließt erst Zahlen/Anlernen, dann die Fernbedienung */}
+            <View style={styles.head}>
+              <Pressable onPress={back} hitSlop={10} accessibilityLabel={t('Zurück')} style={({pressed}) => [styles.backBtn, GLAS && styles.backGlas, pressed && styles.keyDown]}>
+                <Shine />
+                <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={GLAS ? G.text : G.onNeon} strokeWidth={GLAS ? 2.4 : 3} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M15 5l-7 7 7 7" />
+                </Svg>
               </Pressable>
-              <View style={styles.dots}>
-                <View style={[styles.dot, !page && (GLAS ? styles.dotOnGlas : styles.dotOn)]} />
-                <View style={[styles.dot, !!page && (GLAS ? styles.dotOnGlas : styles.dotOn)]} />
-              </View>
-              <Pressable hitSlop={10} onPress={() => setPage(1)} style={{opacity: page ? 0 : 1}} disabled={!!page}>
-                <Text style={[styles.more, GLAS && styles.moreGlas]}>{t('Mehr')} ›</Text>
-              </Pressable>
+              <Text style={styles.title} numberOfLines={1}>
+                {t('Fernbedienung')} · {t(RC_DEV_NAME[dev])}
+              </Text>
             </View>
-          ) : null}
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+            <ScrollView style={[styles.scrollWide, overlay ? null : styles.grow]} onLayout={e => !overlay && setVp({w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height})} bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.scrollPad, overlay ? null : styles.grow]}>
+              {overlay ?? (page ? page2 : page1)}
+            </ScrollView>
+            {note ? <Text style={styles.note}>{note}</Text> : null}
+            {!overlay ? (
+              <View style={styles.foot}>
+                <Pressable hitSlop={10} onPress={() => setPage(0)} style={{opacity: page ? 1 : 0}} disabled={!page}>
+                  <Text style={[styles.more, GLAS && styles.moreGlas]}>‹ {t('Zurück')}</Text>
+                </Pressable>
+                <View style={styles.dots}>
+                  <View style={[styles.dot, !page && (GLAS ? styles.dotOnGlas : styles.dotOn)]} />
+                  <View style={[styles.dot, !!page && (GLAS ? styles.dotOnGlas : styles.dotOn)]} />
+                </View>
+                <Pressable hitSlop={10} onPress={() => setPage(1)} style={{opacity: page ? 0 : 1}} disabled={!!page}>
+                  <Text style={[styles.more, GLAS && styles.moreGlas]}>{t('Mehr')} ›</Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </RcCtx.Provider>
   );
 }
 
@@ -685,6 +772,7 @@ const styles = StyleSheet.create({
   medArea: {flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 18, marginTop: 0},
   medSide: {width: 62, height: 38, borderRadius: 19},
   medMid: {width: 56, height: 96, borderRadius: 18, overflow: 'hidden'},
+  fill: {flex: 1, alignSelf: 'stretch'},
   medHalf: {flex: 1, alignItems: 'center', justifyContent: 'center'},
   medLine: {position: 'absolute', left: 12, right: 12, top: '50%', height: 1, backgroundColor: G.line},
   medStop: {width: 58, height: 30, borderRadius: 15, alignSelf: 'center', marginTop: 6},

@@ -48,7 +48,7 @@ let srv;
 async function start() {
   srv = spawn(process.execPath, ['server.js'], {
     cwd: path.join(__dirname, '..'),
-    env: {...process.env, CIPHER_PORT: String(PORT), CIPHER_DATA_DIR: DIR, CIPHER_UPDATES_DIR: DIR, CIPHER_FIREBASE_KEY: '/gibt/es/nicht', CIPHER_ORPHAN_DAYS: String(2 / 86400)},
+    env: {...process.env, CIPHER_PORT: String(PORT), CIPHER_DATA_DIR: DIR, CIPHER_SAVE_GAP: '0', CIPHER_UPDATES_DIR: DIR, CIPHER_FIREBASE_KEY: '/gibt/es/nicht', CIPHER_ORPHAN_DAYS: String(2 / 86400)},
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise(r => srv.stdout.once('data', r));

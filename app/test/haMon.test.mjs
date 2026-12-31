@@ -49,7 +49,7 @@ ok('langsam ab 500 ms', () => {
   assert.equal(monStep(undefined, 5, 0).t.st, 'ok');
 });
 ok('Einstellung prüfen: kaputte Kennungen fallen weg', () => {
-  assert.deepEqual(validMonSet({v: 2, w: ['device_tracker.raspi5', 'x;rm', 5], loud: false}), {v: 2, loud: false, w: ['device_tracker.raspi5']});
+  assert.deepEqual(validMonSet({v: 2, w: ['device_tracker.minirechner', 'x;rm', 5], loud: false}), {v: 2, loud: false, w: ['device_tracker.minirechner']});
   assert.equal(validMonSet({w: []}), null);
 });
 ok('Stand prüfen', () => {
@@ -65,7 +65,7 @@ ok('Standard-Auswahl + Mesh erkennen', () => {
   assert.ok(MON_DEFAULT.test('raspberrypi3-pihole'));
   assert.ok(!MON_DEFAULT.test('Galaxy-S24-Ultra'));
   assert.ok(isMesh('NOVA-500ff512cb48'));
-  assert.ok(!isMesh('raspi5'));
+  assert.ok(!isMesh('minirechner'));
   assert.ok(!MON_DEFAULT.test('Meshtastic') && !isMesh('Meshtastic') && !MON_DEFAULT.test('UgreenNAS'));
 });
 console.log(`${n} Tests ok`);

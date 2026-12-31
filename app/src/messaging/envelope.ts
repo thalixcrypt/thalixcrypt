@@ -25,7 +25,7 @@ export type Content =
   | {t: 'note-del'; id: string} // geteilte Notiz für alle gelöscht (0.24)
   | {t: 'avatar-req'} // „schick mir bitte dein Profilbild“ – falls es nie angekommen ist (0.46)
   | {t: 'gmeta-req'} // Gruppe: „wie heißt die Gruppe?“ – falls der Name nie angekommen ist (0.47)
-  | {t: 'ha-req'; p?: string[]} // Zuhause (01.11.): App bittet den Home-Assistant-Bot um den aktuellen Stand (= Nachhol-Weg, bei jedem Öffnen); p = Handys für „Zu Hause“ (02.11.)
+  | {t: 'ha-req'; p?: string[]; l?: 'de' | 'en' | 'uk'} // l = App-Sprache (29.12., Meldungen des Zuhauses); Zuhause (01.11.): App bittet den Home-Assistant-Bot um den aktuellen Stand (= Nachhol-Weg, bei jedem Öffnen); p = Handys für „Zu Hause“ (02.11.)
   | {t: 'ha-net-req'} // App → Bot: Geräteliste der FRITZ!Box (02.11.), App fragt bei jedem Öffnen der Liste = Nachhol-Weg
   | {t: 'ha-net'; devs: HaNetDev[]} // Bot → App: Geräteliste (nicht gespeichert)
   | {t: 'ha-state'; s: HaState} // Bot → App: Stand der Geräte (wird nicht als Chat-Nachricht gespeichert)
@@ -36,7 +36,7 @@ export type Content =
   | {t: 'ha-rules-req'} // App → Bot: Benachrichtigungs-Regeln (03.11.), App fragt bei jedem Öffnen der Seite = Nachhol-Weg
   | {t: 'ha-rules'; r: HaRulesView} // Bot → App: Regeln + wer zur Auswahl steht (nicht gespeichert)
   | {t: 'ha-rules-set'; rules: HaRule[]; ac?: AlarmCfg} // ac = Einstellungen der Alarmanlage (19.12., nur Verwalter). App → Bot: geänderte Regeln; Bot antwortet mit ha-rules (App wiederholt, bis die neue Fassung da ist)
-  | {t: 'ha-arm'; on: boolean; m?: ArmMode} // m = Nacht/Abwesend (19.12., ältere Add-ons: immer Nacht). App → Bot: Alarmanlage ein/aus (03.11.); Antwort = ha-state mit Eintrag k 'thx' (App wiederholt bei Ausbleiben)
+  | {t: 'ha-arm'; on: boolean; m?: ArmMode; code?: string} // code (24.12.) = Code für Alarmo, wird nicht gespeichert // m = Nacht/Abwesend (19.12., ältere Add-ons: immer Nacht). App → Bot: Alarmanlage ein/aus (03.11.); Antwort = ha-state mit Eintrag k 'thx' (App wiederholt bei Ausbleiben)
   | {t: 'ha-ack'; id: string; how: 'me' | 'false'} // App → Bot: „Ich kümmere mich“ / „Fehlalarm“ zu einer Notfall-Meldung; kommt die Wiederholung trotzdem, schickt die App es erneut
   | {t: 'ha-rc-req'} // App → Bot: Fernbedienung (03.11.) – welche Tasten gehen; App fragt bei jedem Öffnen und nach dem Anlernen = Nachhol-Weg
   | {t: 'ha-rc'; r: RcView} // Bot → App: Tasten pro Gerät + Ergebnis des Anlernens (nicht gespeichert)
@@ -53,11 +53,24 @@ export type Content =
   | {t: 'ha-say-stop'; id: string; by?: string} // App → Bot: Durchsage stoppen; by = Familienmitglied hat mir geschrieben → gilt als gehört
   | {t: 'ha-say-st'; v: SayView} // Bot → App: Radios + Stand (nicht gespeichert)
   | {t: 'ha-radio'; r: RadioSet} // App → Bot: Radio an/aus, umbenennen, neu suchen (24.11.); Antwort ha-say-st. Nachhol-Weg: zeigt die Liste die Änderung nicht, schickt die App erneut (max. 3)
-  | {t: 'ha-kind'; id: string; k: 'door' | 'window'} // App → Bot: neuer Kontakt (meldet nur „Öffnung“) ist Tür/Fenster (24.11.); Antwort ha-state. Nachhol-Weg: steht er danach noch als Öffnung drin, schickt die App erneut (max. 3)
+  | {t: 'ha-kind'; id: string; k: 'door' | 'window' | 'motion'} // App → Bot: neuer Kontakt (meldet nur „Öffnung“) ist Tür/Fenster (24.11.), seit 24.12. auch Tür ↔ Fenster ändern (nur Verwalter); Antwort ha-state. Nachhol-Weg: steht er danach noch als Öffnung drin, schickt die App erneut (max. 3)
+  | {t: 'ha-snd-test'; k: RuleKind} // App → Bot (25.12.): Probealarm im Haus, 3 Sek. leise (nur Verwalter); Antwort ha-snd-res
+  | {t: 'ha-snd-res'; r: SndRes} // Bot → App: wo der Probealarm gespielt hat (kein Nachhol-Weg nötig, siehe haRules)
   | {t: 'ha-err'; e: HomeErrKind; n?: string; m?: string} // Bot → App (24.11.): ha = Add-on erreicht Home Assistant nicht (kommt bei jeder Anfrage erneut = Nachhol-Weg), cmd = Befehl fehlgeschlagen, deny = Befehl abgelehnt (beides nur Hinweis; geht er verloren, sieht man am Stand, dass sich nichts geändert hat)
   | {t: 'ha-mon-req'} // App → Bot: Überwachung intern (14.12.), App fragt bei jedem Öffnen der Seite = Nachhol-Weg
   | {t: 'ha-mon'; v: MonView} // Bot → App: Stand der Überwachung (nicht gespeichert)
   | {t: 'ha-mon-set'; s: MonSet} // App → Bot: Auswahl ändern; App schickt erneut, solange ha-mon die Änderung nicht zeigt (max. 3)
+  | {t: 'ha-upd-req'} // App → Bot: Updates (Bereich Home Assistant, 21.12.), App fragt bei jedem Öffnen = Nachhol-Weg
+  | {t: 'ha-upd'; v: UpdView} // Bot → App: offene Updates + Zeitplan (nicht gespeichert)
+  | {t: 'ha-upd-set'; s: UpdSet} // App → Bot: einplanen/abbrechen; App schickt erneut, solange ha-upd die Änderung nicht zeigt (max. 3)
+  | {t: 'ha-zb'; r: ZbReq} // App → Bot: Funk-Gerät koppeln (23.12.): start/stop/set; App fragt mit req alle paar Sekunden, solange die Seite offen ist = Nachhol-Weg
+  | {t: 'ha-zb-st'; v: ZbView} // Bot → App: Kopplung läuft?, neu gefundene Geräte, Räume (nicht gespeichert)
+  | {t: 'ha-flow'; r: FlowReq} // App → Bot: Gerät mit Anmeldung einrichten (23.12.): start/step/stop; App fragt mit req, solange das Fenster offen ist = Nachhol-Weg
+  | {t: 'ha-flow-st'; v: FlowView} // Bot → App: aktueller Schritt/Ergebnis der Einrichtung (nicht gespeichert)
+  | {t: 'ha-auto'; r: AutoReq} // App → Bot: Zeitpläne + Tasten-Regeln (24.12.); App fragt mit req, solange eine Regel-Seite offen ist, Änderungen bis zu 3× = Nachhol-Weg
+  | {t: 'ha-auto-st'; v: AutoView} // Bot → App: alle Regeln + Anlernen (nicht gespeichert)
+  | {t: 'ha-edit'; r: EditReq} // App → Bot: Namen, Räume, neu verbinden (24.12.); App fragt mit req beim Öffnen + solange Räume/Name offen, Änderungen bis zu 3× = Nachhol-Weg
+  | {t: 'ha-edit-st'; v: EditView} // Bot → App: Räume, Geräte ohne Antwort (nicht gespeichert)
   | {t: 'ha-gone'} // Bot → App: du wurdest aus diesem Zuhause entfernt (Nachhol-Weg: Bot antwortet so auf jede Zuhause-Anfrage von dir)
   | CallSignal // Anruf-Vermittlung (0.33), nur Ende-zu-Ende angenommen
   | AvatarMsg // Profilbild (0.37): Fotofach-Kennung + Schlüssel, oder entfernt
@@ -69,8 +82,12 @@ import {validHaNet, validHaState, validScan, type HaNetDev, type HaState, type H
 import {validFamSet, validFamView, type FamSet, type FamView} from '../home/haFamily';
 import {validRadioSet, validSayReq, validSayView, type RadioSet, type SayReq, type SayView} from '../home/haSay';
 import {validMonSet, validMonView, type MonSet, type MonView} from '../home/haMon';
+import {validUpdSet, validUpdView, type UpdSet, type UpdView} from '../home/haUpd';
+import {validAutoReq, validAutoView, type AutoReq, type AutoView} from '../home/haAuto';
+import {validEditReq, validEditView, type EditReq, type EditView} from '../home/haEdit';
+import {validFlowReq, validFlowView, validZbReq, validZbView, type FlowReq, type FlowView, type ZbReq, type ZbView} from '../home/haSetup';
 import type {HomeErrKind} from '../home/homeStore';
-import {validAlarmCfg, validHomeAlarm, validHomeNotes, validRules, validRulesView, type AlarmCfg, type ArmMode, type HaRule, type HaRulesView, type HomeAlarm, type HomeNote} from '../home/haRules';
+import {HOUSE_SOUND, validAlarmCfg, validHomeAlarm, validHomeNotes, validRules, validRulesView, validSndRes, type AlarmCfg, type ArmMode, type HaRule, type HaRulesView, type HomeAlarm, type HomeNote, type RuleKind, type SndRes} from '../home/haRules';
 
 const PREFIX = 'p0:';
 
@@ -245,7 +262,8 @@ export function open(payload: string): Content | null {
     }
     if (c && c.t === 'ha-req') {
       const p = Array.isArray(c.p) ? c.p.filter((x: unknown) => typeof x === 'string').slice(0, 12).map((x: string) => x.slice(0, 100)) : null;
-      return p?.length ? {t: 'ha-req', p} : {t: 'ha-req'};
+      const l = c.l === 'de' || c.l === 'en' || c.l === 'uk' ? {l: c.l as 'de' | 'en' | 'uk'} : {};
+      return p?.length ? {t: 'ha-req', p, ...l} : {t: 'ha-req', ...l};
     }
     if (c && c.t === 'ha-net-req') {
       return {t: 'ha-net-req'};
@@ -276,7 +294,7 @@ export function open(payload: string): Content | null {
       return {t: 'ha-rules-set', rules: validRules(c.rules, [...new Set(c.rules.flatMap((r: any) => (Array.isArray(r?.u) ? r.u : [])).filter((x: unknown) => typeof x === 'string').map((x: string) => x.toLowerCase().slice(0, 30)))].slice(0, 20) as string[], ''), ...(c.ac ? {ac: validAlarmCfg(c.ac)} : {})};
     }
     if (c && c.t === 'ha-arm' && typeof c.on === 'boolean') {
-      return {t: 'ha-arm', on: c.on, ...(c.m === 'away' || c.m === 'night' ? {m: c.m} : {})};
+      return {t: 'ha-arm', on: c.on, ...(c.m === 'away' || c.m === 'night' || c.m === 'home' ? {m: c.m} : {}), ...(typeof c.code === 'string' && /^[A-Za-z0-9]{1,20}$/.test(c.code) ? {code: c.code} : {})};
     }
     if (c && c.t === 'ha-ack' && typeof c.id === 'string' && (c.how === 'me' || c.how === 'false')) {
       return {t: 'ha-ack', id: c.id.slice(0, 40), how: c.how};
@@ -319,8 +337,58 @@ export function open(payload: string): Content | null {
       const r = validRadioSet(c.r);
       return r ? {t: 'ha-radio', r} : null;
     }
-    if (c && c.t === 'ha-kind' && typeof c.id === 'string' && /^binary_sensor\.[a-z0-9_]{1,80}$/.test(c.id) && (c.k === 'door' || c.k === 'window')) {
+    if (c && c.t === 'ha-snd-test' && HOUSE_SOUND.includes(c.k)) {
+      return {t: 'ha-snd-test', k: c.k};
+    }
+    if (c && c.t === 'ha-snd-res') {
+      const r = validSndRes(c.r);
+      return r ? {t: 'ha-snd-res', r} : null;
+    }
+    if (c && c.t === 'ha-kind' && typeof c.id === 'string' && /^binary_sensor\.[a-z0-9_]{1,80}$/.test(c.id) && (c.k === 'door' || c.k === 'window' || c.k === 'motion')) {
       return {t: 'ha-kind', id: c.id, k: c.k};
+    }
+    if (c && c.t === 'ha-zb') {
+      const r = validZbReq(c.r);
+      return r ? {t: 'ha-zb', r} : null;
+    }
+    if (c && c.t === 'ha-zb-st') {
+      const v = validZbView(c.v);
+      return v ? {t: 'ha-zb-st', v} : null;
+    }
+    if (c && c.t === 'ha-flow') {
+      const r = validFlowReq(c.r);
+      return r ? {t: 'ha-flow', r} : null;
+    }
+    if (c && c.t === 'ha-flow-st') {
+      const v = validFlowView(c.v);
+      return v ? {t: 'ha-flow-st', v} : null;
+    }
+    if (c && c.t === 'ha-auto') {
+      const r = validAutoReq(c.r);
+      return r ? {t: 'ha-auto', r} : null;
+    }
+    if (c && c.t === 'ha-auto-st') {
+      const v = validAutoView(c.v);
+      return v ? {t: 'ha-auto-st', v} : null;
+    }
+    if (c && c.t === 'ha-edit') {
+      const r = validEditReq(c.r);
+      return r ? {t: 'ha-edit', r} : null;
+    }
+    if (c && c.t === 'ha-edit-st') {
+      const v = validEditView(c.v);
+      return v ? {t: 'ha-edit-st', v} : null;
+    }
+    if (c && c.t === 'ha-upd-req') {
+      return {t: 'ha-upd-req'};
+    }
+    if (c && c.t === 'ha-upd') {
+      const v = validUpdView(c.v);
+      return v ? {t: 'ha-upd', v} : null;
+    }
+    if (c && c.t === 'ha-upd-set') {
+      const u = validUpdSet(c.s);
+      return u ? {t: 'ha-upd-set', s: u} : null;
     }
     if (c && c.t === 'ha-mon-req') {
       return {t: 'ha-mon-req'};

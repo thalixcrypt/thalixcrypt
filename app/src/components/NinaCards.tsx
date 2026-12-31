@@ -3,7 +3,7 @@
 import React from 'react';
 import {View, Text, Pressable, StyleSheet} from 'react-native';
 import {colors} from '../theme/colors';
-import {t, dateLocale} from '../lib/i18n';
+import {t, dateLocale, deviceRegion, getLang} from '../lib/i18n';
 import {askConfirm} from './ConfirmSheet';
 import {markNinaRead, myKreisOf, setNinaAsked, useNinaAsked, useNinaPrefs, useNinaWarns, type NinaWarn} from '../lib/nina';
 
@@ -12,10 +12,17 @@ import {markNinaRead, myKreisOf, setNinaAsked, useNinaAsked, useNinaPrefs, useNi
 const WARN_BLUE = '#4a90e2';
 const OK_GREEN = '#3fae6a';
 
+// NINA gibt es nur in Deutschland (29.12.: die Frage kam auch auf Handys mit US-Einstellung). Land Deutschland → fragen;
+// Land unbekannt → nach Sprache. Wer in Deutschland ein anderes Land eingestellt hat, findet NINA in den Einstellungen.
+const inGermany = () => {
+  const r = deviceRegion();
+  return r ? r === 'DE' : getLang() === 'de';
+};
+
 export function NinaInviteCard({onYes}: {onYes: () => void}) {
   const asked = useNinaAsked();
   const p = useNinaPrefs();
-  if (asked || p.on) {
+  if (asked || p.on || !inGermany()) {
     return null;
   }
   return (

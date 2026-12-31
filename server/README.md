@@ -29,6 +29,6 @@ Jeder Test startet einen eigenen Probe-Server mit leerem Datenordner (echte Date
     node test/security.test.js   # usw., alle Dateien in test/
 
 ## Gut zu wissen
-- Daten liegen in `data/db.json` (Passwörter nur als scrypt-Prüfwert).
+- Daten liegen in `data/db.json` (Passwörter nur als scrypt-Prüfwert), wartende Nachrichten verschlüsselt in `data/queue/`. Für eine Sicherung immer den ganzen Ordner `data/` mitnehmen.
 - Protokoll ohne Usernamen und IP-Adressen.
 - Die Webseite (`web/`) ist nicht Teil dieses Pakets; ohne sie liefert der Server nur die Schnittstelle.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Djordje Pavlovic
 import React, {useEffect, useRef, useState} from 'react';
-import {View, Text, Pressable, StyleSheet, TextInput, ActivityIndicator, ScrollView, Linking} from 'react-native';
+import {View, Text, Pressable, StyleSheet, TextInput, ActivityIndicator, ScrollView, Linking, KeyboardAvoidingView} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import type {RootStackParamList} from '../navigation/types';
@@ -9,12 +9,12 @@ import ThemeBg from '../components/ThemeBg';
 import {colors} from '../theme/colors';
 import {t, getLang} from '../lib/i18n';
 import {useAppState} from '../state/AppState';
-import {call, SERVER_URL} from '../state/serverApi';
+import {call} from '../state/serverApi';
 import {notePaired, setHomeBot, useHome} from '../home/homeStore';
 import {HouseIcon} from '../components/icons';
 import type {HaItem, ScanItem} from '../home/haModel';
 import {helpText} from './HomeScreen';
-import {openHelp} from '../lib/help';
+import {homeSetupUrl, openHelp} from '../lib/help';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'HomePair'>;
 
@@ -24,7 +24,6 @@ type Props = NativeStackScreenProps<RootStackParamList, 'HomePair'>;
 // Kein Kontakt annehmen, kein Bot auswählen: der Name kommt vom Server, darum wird genau dieser Kontakt das Zuhause.
 
 const clean = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/[01IO]/g, '');
-export const GUIDE_URL = SERVER_URL.replace(/\/$/, '') + '/zuhause';
 
 export default function HomePairScreen({navigation, route}: Props) {
   const insets = useSafeAreaInsets();
@@ -39,9 +38,15 @@ export default function HomePairScreen({navigation, route}: Props) {
   const lang = getLang() === 'de' ? 'de' : 'en';
   const guess = name || username.toLowerCase().slice(0, 20) + (lang === 'de' ? '_zuhause' : '_home');
   const fromLink = !!route.params?.code;
+  // Prüfung 25.12.: ein schon verbundenes Zuhause wird nicht stillschweigend ersetzt – erst Hinweis, zweiter Tipp verbindet
+  const [replace, setReplace] = useState(false);
 
   const connect = async () => {
     if (code.length !== 6 || !sessionToken) {
+      return;
+    }
+    if (bot && !replace) {
+      setReplace(true);
       return;
     }
     setPhase('busy');
@@ -109,6 +114,8 @@ export default function HomePairScreen({navigation, route}: Props) {
   const finish = () => navigation.reset({index: 1, routes: [{name: 'Chats'}, {name: 'Home', params: {tab: true}}]} as never);
 
   return (
+    // „padding“ überschreibt den unteren Rand → der Rand sitzt auf der inneren Fläche
+    <KeyboardAvoidingView behavior="padding" style={styles.flex}>
     <View style={[styles.container, {paddingTop: insets.top + 24, paddingBottom: insets.bottom + 20}]}>
       <ThemeBg />
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
@@ -133,6 +140,8 @@ export default function HomePairScreen({navigation, route}: Props) {
                   autoCapitalize="characters"
                   autoCorrect={false}
                   maxLength={7}
+                  returnKeyType="go"
+                  onSubmitEditing={connect}
                 />
               </>
             ) : null}
@@ -141,6 +150,11 @@ export default function HomePairScreen({navigation, route}: Props) {
               <Text style={styles.boxName}>{guess}</Text>
               <Text style={styles.boxSub}>{t('Du bist der Besitzer. Familie lädst du danach ein.')}</Text>
             </View>
+            {replace && bot ? (
+              <Text style={styles.warnNote}>
+                {t('Du bist schon mit „{name}“ verbunden. Ist das ein anderes Zuhause, ersetzt es dein bisheriges. Tippe nochmal auf „Verbinden“, wenn du das willst.', {name: bot})}
+              </Text>
+            ) : null}
             {err ? <Text style={styles.err}>{err}</Text> : null}
           </>
         ) : phase === 'busy' ? (
@@ -206,7 +220,7 @@ export default function HomePairScreen({navigation, route}: Props) {
       {phase === 'ask' || phase === 'error' ? (
         <>
           <Pressable onPress={connect} disabled={code.length !== 6} style={({pressed}) => [styles.btn, code.length !== 6 && {opacity: 0.4}, pressed && {opacity: 0.85}]}>
-            <Text style={styles.btnText}>{t('Verbinden')}</Text>
+            <Text style={styles.btnText}>{replace && bot ? t('Trotzdem verbinden') : t('Verbinden')}</Text>
           </Pressable>
           <Pressable onPress={() => navigation.goBack()} style={({pressed}) => [styles.btn2, pressed && {opacity: 0.7}]}>
             <Text style={styles.btn2Text}>{t('Abbrechen')}</Text>
@@ -214,7 +228,7 @@ export default function HomePairScreen({navigation, route}: Props) {
           {fromLink ? null : (
             <Text style={styles.note}>
               {t('Noch kein Code? ')}
-              <Text style={styles.link} onPress={() => Linking.openURL(GUIDE_URL)}>{t('Zur Anleitung')}</Text>
+              <Text style={styles.link} onPress={() => Linking.openURL(homeSetupUrl(true))}>{t('Zur Anleitung')}</Text>
             </Text>
           )}
         </>
@@ -226,6 +240,7 @@ export default function HomePairScreen({navigation, route}: Props) {
         </Pressable>
       )}
     </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -331,6 +346,7 @@ function Row({ok, text}: {ok: boolean; text: string}) {
 }
 
 const styles = StyleSheet.create({
+  flex: {flex: 1, backgroundColor: colors.background},
   warnNote: {color: colors.warning, fontSize: 13.5, lineHeight: 19, textAlign: 'center', marginTop: 10, fontWeight: '700'},
   container: {flex: 1, backgroundColor: colors.background, paddingHorizontal: 20},
   scroll: {paddingBottom: 20, alignItems: 'stretch'},

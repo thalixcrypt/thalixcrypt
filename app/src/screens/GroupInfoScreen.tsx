@@ -227,7 +227,7 @@ export default function GroupInfoScreen({route, navigation}: Props) {
               <View style={[styles.icon, styles.memberIcon]}>
                 <Text style={[styles.initials, {color: nameColor(n)}]}>{me ? 'DU' : initials(nameOf(n))}</Text>
               </View>
-              <Text style={styles.rowName} numberOfLines={1}>{me ? 'Du' : shown(n)}</Text>
+              <Text style={styles.rowName} numberOfLines={1}>{me ? t('Du') : shown(n)}</Text>
               {busy === n ? (
                 <ActivityIndicator color={accent} />
               ) : isAdmin(n) ? (

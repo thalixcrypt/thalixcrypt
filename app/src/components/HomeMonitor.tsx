@@ -25,7 +25,7 @@ export function monProblems(v: MonView | null): number {
   if (!v) {
     return 0;
   }
-  const devs = v.devs.filter(d => d.w && d.st === 'down' && (d.g !== 'wlan' || v.wlan)).length;
+  const devs = v.devs.filter(d => d.w && (d.st === 'down' || (d.z && d.bat !== undefined && d.bat <= BAT_LOW)) && (d.g !== 'wlan' || v.wlan)).length;
   const bands = v.wlan ? (v.bands ?? []).filter(b => !b.on).length : 0;
   return devs + bands + (v.inet && v.net?.st === 'down' ? 1 : 0);
 }
@@ -54,6 +54,54 @@ function Row({d}: {d: MonDev}) {
   );
 }
 
+// Funk-Geräte (25.12., Entwurf docs/entwuerfe/ueberwachung-funk.png): keine Adresse – Erreichbarkeit nach „zuletzt gemeldet“, Batterie rechts
+const BAT_LOW = 20;
+function ago(ms: number) {
+  const m = Math.max(0, Math.round((Date.now() - ms) / 60e3));
+  return m < 1 ? t('gerade eben') : m < 120 ? t('vor {n} Min.', {n: m}) : t('vor {n} Std.', {n: Math.round(m / 60)});
+}
+function Battery({p, warn}: {p: number; warn: boolean}) {
+  const c = warn ? ORANGE : GREEN;
+  return (
+    <View style={styles.batWrap}>
+      <View style={[styles.bat, warn && {borderColor: ORANGE}]}>
+        <View style={{width: `${Math.max(4, Math.min(100, p))}%`, height: '100%', backgroundColor: c, borderRadius: 1}} />
+      </View>
+      <View style={[styles.batTip, warn && {backgroundColor: ORANGE}]} />
+      <Text style={[styles.batText, warn && {color: ORANGE}]}>{`${p} %`}</Text>
+    </View>
+  );
+}
+function ZigRow({d}: {d: MonDev}) {
+  const low = d.bat !== undefined && d.bat <= BAT_LOW;
+  const down = d.st === 'down';
+  const sub = down
+    ? d.id.startsWith('siren.')
+      ? t('nicht erreichbar seit {t}', {t: clock(d.since ?? Date.now())})
+      : t('seit {d} kein Messwert', {d: dur(Date.now() - (d.since ?? d.seen ?? Date.now()))})
+    : low
+      ? t('Batterie schwach – bald wechseln')
+      : d.t !== undefined
+        ? (d.seen ? t('Messwert {w}', {w: ago(d.seen)}) + ' · ' : '') + `${String(Math.round(d.t * 10) / 10).replace('.', ',')}°`
+        : d.st === 'unk'
+          ? t('noch nicht geprüft')
+          : t('erreichbar') + (d.seen ? ' · ' + t('zuletzt gemeldet {w}', {w: ago(d.seen)}) : '');
+  return (
+    <View style={[styles.item, down ? styles.itemRed : low ? styles.itemOrange : null]}>
+      <View style={[styles.dot, {backgroundColor: down ? RED : low ? ORANGE : dot(d.st)}]} />
+      <View style={{flex: 1}}>
+        <Text style={styles.itemName} numberOfLines={1}>
+          {d.n}
+        </Text>
+        <Text style={[styles.itemSub, down ? {color: RED} : low ? {color: ORANGE} : null]} numberOfLines={1}>
+          {sub}
+        </Text>
+      </View>
+      {d.bat !== undefined ? <Battery p={d.bat} warn={low} /> : null}
+    </View>
+  );
+}
+
 export function MonitorPage({v, onPick}: {v: MonView | null; onPick: () => void}) {
   const [, tick] = useState(0);
   useEffect(() => {
@@ -66,7 +114,8 @@ export function MonitorPage({v, onPick}: {v: MonView | null; onPick: () => void}
   const bad = monProblems(v);
   const watched = v.devs.filter(d => d.w);
   const mesh = watched.filter(d => d.g === 'wlan');
-  const devs = watched.filter(d => d.g !== 'wlan').sort((a, b) => Number(b.st === 'down') - Number(a.st === 'down'));
+  const zig = watched.filter(d => d.z).sort((a, b) => Number(b.st === 'down') - Number(a.st === 'down'));
+  const devs = watched.filter(d => d.g !== 'wlan' && !d.z).sort((a, b) => Number(b.st === 'down') - Number(a.st === 'down'));
   const ago = v.at ? Math.max(0, Math.round((Date.now() - v.at) / 1000)) : -1;
   const net = v.net;
   const hb = (net?.hb ?? '').padStart(48, '2').slice(-48);
@@ -84,6 +133,15 @@ export function MonitorPage({v, onPick}: {v: MonView | null; onPick: () => void}
           </Text>
         </View>
       </View>
+
+      {zig.length ? (
+        <>
+          <Text style={styles.sec}>{t('FUNK-GERÄTE (ZIGBEE)')}</Text>
+          {zig.map(d => (
+            <ZigRow key={d.id} d={d} />
+          ))}
+        </>
+      ) : null}
 
       {v.inet && net ? (
         <>
@@ -135,6 +193,7 @@ export function MonitorPage({v, onPick}: {v: MonView | null; onPick: () => void}
       <Pressable style={({pressed}) => [styles.pick, pressed && {opacity: 0.6}]} onPress={onPick}>
         <Text style={styles.pickText}>{t('Geräte auswählen ›')}</Text>
       </Pressable>
+      {zig.length ? <Text style={styles.foot}>{t('Funk-Geräte haben keine Adresse zum Anpingen – hier zählt, wann sie sich zuletzt gemeldet haben.')}</Text> : null}
       <Text style={styles.foot}>{t('Fällt etwas aus, wird noch zweimal nachgeprüft. Erst nach 3 Fehlversuchen (etwa 3 Minuten) kommt eine Meldung. Fällt das Internet aus, kommt die Meldung, sobald es zurück ist.')}</Text>
     </View>
   );
@@ -212,6 +271,11 @@ const styles = StyleSheet.create({
   legend: {color: colors.textSecondary, fontSize: 10.5},
   item: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 14, paddingVertical: 10, paddingHorizontal: 12, marginBottom: 7},
   itemRed: {borderColor: RED, backgroundColor: 'rgba(255,59,48,0.09)'},
+  itemOrange: {borderColor: ORANGE, backgroundColor: 'rgba(255,159,67,0.10)'},
+  batWrap: {flexDirection: 'row', alignItems: 'center', marginLeft: 6},
+  bat: {width: 24, height: 12, borderWidth: 2, borderColor: colors.textSecondary, borderRadius: 3, padding: 1},
+  batTip: {width: 3, height: 6, backgroundColor: colors.textSecondary, borderRadius: 1, marginLeft: 1},
+  batText: {color: colors.textPrimary, fontSize: 13, fontWeight: '800', marginLeft: 5},
   dot: {width: 11, height: 11, borderRadius: 6},
   itemName: {color: colors.textPrimary, fontSize: 15, fontWeight: '700', flexShrink: 1},
   itemSub: {color: colors.textSecondary, fontSize: 12.5, marginTop: 2},

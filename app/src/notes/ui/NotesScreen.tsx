@@ -116,7 +116,7 @@ export default function NotesScreen({navigation, route}: Props) {
           {n.title || t('Ohne Titel')}
         </Text>
         <Text style={[areaStyles.meta, list && styles.listMeta]} numberOfLines={1}>
-          {list ? t('{a} von {b} erledigt', {a: p.done, b: p.total}) : n.text.split('\n')[0] || t('Leer')}
+          {list ? (p.total - p.done ? t('{n} offen', {n: p.total - p.done}) : p.total ? t('alles erledigt') : t('Leer')) : n.text.split('\n')[0] || t('Leer')}
         </Text>
         {list ? (
           <View style={styles.prog}>

@@ -31,6 +31,12 @@ export function openGuide(g: Guide) {
   Linking.openURL(guideUrl(g)).catch(() => {});
 }
 
+// Ausführliche Einrichtung mit „Zu Home Assistant hinzufügen“ (29.12.: vorher /zuhause = immer deutsch und beim eigenen Server
+// auf dessen Adresse). step2 = die App ist schon da, gleich beim Add-on anfangen.
+export function homeSetupUrl(step2 = false): string {
+  return `https://thalixcrypt.de/${getLang() === 'de' ? 'zuhause?lang=de' : 'home/setup?lang=en'}&app=1${step2 ? '#schritt2' : ''}`;
+}
+
 // KI-Assistent verbinden (12.12., Entwurf docs/entwuerfe/ki-agent-app.png): Anleitung /ki-agent bzw. /ai-agent.
 // Der eigene Username steht hinter dem # – diesen Teil schickt der Browser nie an den Server, die Seite trägt ihn ins Feld ein.
 export function openAgentGuide(user?: string) {

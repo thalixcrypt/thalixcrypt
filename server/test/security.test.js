@@ -54,7 +54,7 @@ function oldHash(secret) {
   fs.writeFileSync(path.join(DIR, 'db.json'), JSON.stringify({users: {alt_konto: {display: 'Alt_Konto', created: '2026-10-01', pw: oldHash('altaltalt1')}}}));
   const srv = spawn(process.execPath, ['server.js'], {
     cwd: path.join(__dirname, '..'),
-    env: {...process.env, CIPHER_PORT: String(PORT), CIPHER_DATA_DIR: DIR, CIPHER_UPDATES_DIR: DIR, CIPHER_FIREBASE_KEY: '/gibt/es/nicht'},
+    env: {...process.env, CIPHER_PORT: String(PORT), CIPHER_DATA_DIR: DIR, CIPHER_SAVE_GAP: '0', CIPHER_UPDATES_DIR: DIR, CIPHER_FIREBASE_KEY: '/gibt/es/nicht'},
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise(r => srv.stdout.once('data', r));
@@ -156,6 +156,25 @@ function oldHash(secret) {
     await step('App-Links kennen den neuen Schlüssel der Webseiten-Fassung', async () => {
       const j = await (await fetch(`${BASE}/.well-known/assetlinks.json`)).json();
       assert.ok(j[0].target.sha256_cert_fingerprints.some(f => f.startsWith('57:19:B9')));
+    });
+
+    await step('erfundene Namen beim Kontakt-Trennen legen nichts an, kaputte Adresse = kein Fehler 500 (0.40.5)', async () => {
+      const t = (await api('POST', '/api/login', {username: 'Neu_Konto', password: 'probe-pw-1234'})).body.token;
+      const auth = {Authorization: 'Bearer ' + t};
+      for (const n of ['gibtsnicht_1', 'gibtsnicht_2']) {
+        assert.equal((await fetch(`${BASE}/api/contacts/${n}`, {method: 'DELETE', headers: auth})).status, 200);
+      }
+      const rev = (await stored()).rev || {};
+      assert.ok(!('gibtsnicht_1' in rev) && !('gibtsnicht_2' in rev));
+      const r = await fetch(`${BASE}/api/users/%E0`, {headers: auth});
+      assert.equal(r.status, 200);
+      assert.equal((await r.json()).exists, false);
+    });
+
+    await step('normales Konto kann sich nicht als Zuhause-Wächter eintragen (0.40.5)', async () => {
+      const t = (await api('POST', '/api/login', {username: 'Neu_Konto', password: 'probe-pw-1234'})).body.token;
+      const r = await fetch(`${BASE}/api/watch`, {method: 'PUT', headers: {Authorization: 'Bearer ' + t, 'Content-Type': 'application/json'}, body: '{"users":["alt_konto"]}'});
+      assert.equal(r.status, 403);
     });
 
     console.log(`\n  Alles gut: ${ok} Prüfungen bestanden ✓`);

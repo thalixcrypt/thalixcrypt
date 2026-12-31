@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // © 2026 thalixcrypt
 import {type MonSet, type MonView} from './haMon';
+import {updKey, type UpdSet, type UpdView} from './haUpd';
+import type {FlowView, ZbView} from './haSetup';
+import type {AutoView} from './haAuto';
+import type {EditView} from './haEdit';
 import {useSyncExternalStore} from 'react';
 import {createMMKV} from 'react-native-mmkv';
 import type {HaNetDev, HaState, ScanResult} from './haModel';
-import type {HaRulesView, HomeAlarm, HomeNote} from './haRules';
+import type {HaRulesView, HomeAlarm, HomeNote, RuleKind, SndRes} from './haRules';
 import type {RcView} from './haRemote';
 import type {FamSet, FamView} from './haFamily';
 import type {SayReq, SayView} from './haSay';
@@ -21,7 +25,7 @@ export type HomePerson = {id: string; n: string};
 export type AlarmDone = {by: string; how: 'me' | 'false'; off?: boolean; keep?: boolean}; // keep = „Nur Meldungen“ kümmert sich, Sirene läuft weiter (19.11.)
 type Home = {
   bot: string | null; st: HaState | null; got: number; hidden: string[]; scan: ScanResult | null; scanAt: number; people: HomePerson[]; net: HaNetDev[] | null; netAt: number;
-  rules: HaRulesView | null; rulesAt: number; rc: RcView | null; alarm: HomeAlarm | null; done: Record<string, AlarmDone>; acked: Record<string, 'me' | 'false'>;
+  rules: HaRulesView | null; rulesAt: number; rc: RcView | null; alarm: HomeAlarm | null; steps: 'on' | 'off' | null; stepAlarm: boolean; done: Record<string, AlarmDone>; acked: Record<string, 'me' | 'false'>;
   offer: string | null; // Kontakt, der sich als Zuhause meldet (wird erst nach eigener Auswahl der Bot)
   keyChanged: string | null; // Schlüssel dieses Kontakts hat sich geändert → Stand/Alarm werden nicht angenommen
   // Familie (18.11.): Liste vom Bot (nur Speicher), wartende Änderungen des Besitzers (bis die Liste passt), Hinweise
@@ -32,8 +36,16 @@ type Home = {
   say: SayView | null; sayOut: SayReq | null;
   // Fehlerhinweis vom Bot (24.11.): ha = Home Assistant nicht erreichbar (bis zum nächsten Stand), cmd/deny = Befehl ging nicht (20 s)
   err: HomeErr | null;
+  snd: {k: RuleKind; at: number; res?: SndRes} | null; // Probealarm (25.12.): gerade angestoßen bzw. Antwort vom Bot (nur Speicher)
   mon: MonView | null; // Überwachung intern (14.12.), nur im Speicher
   monPending: MonSet | null; // eigene Änderung, die der Bot noch nicht bestätigt hat (Nachhol-Weg)
+  // Updates aus Home Assistant (21.12., Bereich „Home Assistant“): Stand nur im Speicher; updOut = eigene Planungen, die der Stand noch nicht zeigt
+  updv: UpdView | null; updOut: UpdSet[];
+  // Geräte einrichten (23.12.): Kopplung und Einrichtung mit Anmeldung, nur im Speicher; zbAt/flowAt = wann zuletzt gekommen
+  zb: ZbView | null; zbAt: number; flow: FlowView | null; flowAt: number;
+  // Zeitpläne + Tasten-Regeln (24.12.), nur im Speicher
+  auto: AutoView | null; autoAt: number;
+  edit: EditView | null; editAt: number;
   // Updates (01.12.): Kennungen der offenen Updates (MMKV homeUpd) und die schon auf der Netzwerk-Seite gesehenen (homeUpdSeen)
   upd: string[]; updSeen: string[];
   warnRead: string[]; // amtliche Warnungen, bei denen „Gelesen“ getippt wurde (06.12., MMKV homeWarnRead)
@@ -55,6 +67,10 @@ const readPeople = (): HomePerson[] => {
   } catch {
     return [];
   }
+};
+const readSteps = (): 'on' | 'off' | null => {
+  const v = store.getString('homeSteps');
+  return v === 'on' || v === 'off' ? v : null;
 };
 const readObj = <T,>(k: string): Record<string, T> => {
   try {
@@ -81,10 +97,10 @@ const sameList = (a: string[], b: string[]) => a.length === b.length && a.every(
 const keep50 = <T,>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).slice(-50));
 let home: Home = {
   bot: store.getString('homeBot') ?? null, st: null, got: 0, hidden: readHidden(), scan: null, scanAt: 0, people: readPeople(), net: null, netAt: 0,
-  rules: null, rulesAt: 0, rc: null, alarm: null, done: readObj<AlarmDone>('homeAlarmDone'), acked: readObj<'me' | 'false'>('homeAlarmAck'),
+  rules: null, rulesAt: 0, rc: null, alarm: null, steps: readSteps(), stepAlarm: store.getBoolean('homeStepAlarm') ?? false, done: readObj<AlarmDone>('homeAlarmDone'), acked: readObj<'me' | 'false'>('homeAlarmAck'),
   offer: null, keyChanged: null, fam: null, famPending: [], welcome: null, gone: null,
   notes: null, notesSeen: store.getNumber('homeNotesSeen') ?? 0,
-  say: null, sayOut: null, err: null, mon: null, monPending: null,
+  say: null, sayOut: null, err: null, snd: null, mon: null, monPending: null, updv: null, updOut: [], zb: null, zbAt: 0, flow: null, flowAt: 0, auto: null, autoAt: 0, edit: null, editAt: 0,
   upd: readList('homeUpd'), updSeen: readList('homeUpdSeen'), warnRead: readList('homeWarnRead'),
 };
 const listeners = new Set<() => void>();
@@ -97,7 +113,7 @@ export function setHomeState(from: string, st: HaState, botIsContact: (bot: stri
   const same = (a: string | null) => !!a && a.toLowerCase() === from.toLowerCase();
   const expect = store.getString('homeExpect');
   if (same(home.bot)) {
-    const upd = updKeys(st);
+    const upd = home.updv ? home.upd : updKeys(st); // mit Bereich „Home Assistant“ kommen die Kennungen aus dessen Liste
     if (!sameList(upd, home.upd)) {
       store.set('homeUpd', JSON.stringify(upd));
     }
@@ -139,7 +155,7 @@ export function forgetHomeBot() {
   store.remove('homeExpect');
   store.remove('homeUpd');
   store.remove('homeUpdSeen');
-  home = {...home, bot: null, st: null, got: 0, offer: null, fam: null, famPending: [], rules: null, rc: null, net: null, say: null, err: null, mon: null, monPending: null, notes: null, upd: [], updSeen: []};
+  home = {...home, bot: null, st: null, got: 0, offer: null, fam: null, famPending: [], rules: null, rc: null, net: null, say: null, err: null, mon: null, monPending: null, updv: null, updOut: [], zb: null, zbAt: 0, flow: null, flowAt: 0, auto: null, autoAt: 0, edit: null, editAt: 0, notes: null, upd: [], updSeen: []};
   emit();
 }
 // Einladung eines Zuhauses angenommen (Kontaktanfrage von <name>_zuhause): sein erster Stand macht es zu meinem Zuhause
@@ -241,9 +257,44 @@ export function setHomeRc(from: string, rc: RcView) {
   home = {...home, rc};
   emit();
 }
+// „Deine ersten Schritte“ (29.12.): null = noch nicht entschieden. Wer schon Familie im Zuhause hat, sieht die Karte nie.
+export function setFirstSteps(v: 'on' | 'off') {
+  if (home.steps !== v) {
+    store.set('homeSteps', v);
+    home = {...home, steps: v};
+    emit();
+  }
+}
+export function firstStepsView(h: Home, owner: boolean, notif: string): {notif: boolean | null; alarm: boolean; family: boolean; done: number; total: number} | null {
+  if (!owner || !h.bot || !h.fam || h.steps === 'off') {
+    return null;
+  }
+  const family = h.fam.list.some(m => m.u !== h.fam!.owner && m.st !== 'no');
+  if (h.steps === null && family) {
+    return null;
+  }
+  const n = notif === 'none' || notif === 'unknown' ? null : notif === 'ok'; // eigener Server ohne Weckruf bzw. ohne Google-Dienste: diesen Schritt gibt es nicht
+  const all = [true, ...(n === null ? [] : [n]), h.stepAlarm, family];
+  return {notif: n, alarm: h.stepAlarm, family, done: all.filter(Boolean).length, total: all.length};
+}
+// Probealarm NUR auf diesem Handy: kein Funkspruch ans Zuhause, keine Meldung an andere. Ein echter Notfall ersetzt ihn sofort.
+export const DEMO_ALARM = 'demo-local';
+export const DEMO_MS = 10000;
+export function startAlarmDemo() {
+  if (home.alarm) {
+    return; // ein echter Alarm hat Vorrang
+  }
+  home = {...home, alarm: {id: DEMO_ALARM, n: '', at: Date.now(), k: 'alarm'}};
+  emit();
+}
+export function endAlarmDemo() {
+  store.set('homeStepAlarm', true);
+  home = {...home, stepAlarm: true, alarm: home.alarm?.id === DEMO_ALARM ? null : home.alarm};
+  emit();
+}
 // Notfall-Nachricht vom Bot. Rückgabe: Bestätigung, die noch einmal geschickt werden soll (Wiederholung kam trotzdem an)
 export function homeAlarmIn(from: string, a: HomeAlarm): 'me' | 'false' | null {
-  if (from !== home.bot) {
+  if (from !== home.bot || a.id === DEMO_ALARM) {
     return null; // nur der Zuhause-Bot darf das Vollbild öffnen
   }
   if (a.done) {
@@ -293,6 +344,18 @@ export function setHomeSay(from: string, v: SayView) {
     return;
   }
   home = {...home, say: v, sayOut: home.sayOut && v.s?.id === home.sayOut.id ? null : home.sayOut};
+  emit();
+}
+// Probealarm (25.12.)
+export function setHomeSndOut(k: RuleKind) {
+  home = {...home, snd: {k, at: Date.now()}};
+  emit();
+}
+export function setHomeSndRes(from: string, r: SndRes) {
+  if (!home.bot || from.toLowerCase() !== home.bot.toLowerCase() || home.snd?.k !== r.k) {
+    return;
+  }
+  home = {...home, snd: {...home.snd, res: r}};
   emit();
 }
 // Fehlerhinweis vom Bot (24.11.), nur vom gewählten Zuhause
@@ -402,4 +465,81 @@ export function monResend(): MonSet | null {
   }
   monTries++;
   return home.monPending;
+}
+
+// Updates – Bereich „Home Assistant“ (21.12.): Stand nur vom gewählten Zuhause. Zeigt er eine eigene Planung, ist sie angekommen.
+const updHas = (v: UpdView, p: UpdSet) => {
+  const pl = v.plans.find(x => x.id === p.id);
+  if (p.del) {
+    return !pl;
+  }
+  return !!pl || !v.items.some(i => i.id === p.id) || v.items.some(i => i.id === p.id && i.run) || v.last.some(r => r.id === p.id && r.at > Date.now() - 600e3);
+};
+let updTries = 0;
+export function setHomeUpdView(from: string, v: UpdView) {
+  if (!home.bot || from.toLowerCase() !== home.bot.toLowerCase()) {
+    return;
+  }
+  const updOut = updTries >= 3 ? [] : home.updOut.filter(p => !updHas(v, p));
+  const upd = v.items.map(updKey).slice(0, 10);
+  if (!sameList(upd, home.upd)) {
+    store.set('homeUpd', JSON.stringify(upd));
+  }
+  home = {...home, updv: v, updOut, upd};
+  emit();
+}
+// eigene Planung merken + sofort anzeigen; gibt zurück, was geschickt werden soll
+export function updChange(p: UpdSet, me: string): UpdSet {
+  const v = home.updv;
+  if (v) {
+    const item = v.items.find(i => i.id === p.id);
+    const plans = v.plans.filter(x => x.id !== p.id);
+    if (!p.del && item) {
+      plans.push({id: p.id, n: item.n, lv: item.lv, at: p.at || Date.now(), bk: p.bk, by: me, ...(p.at ? {} : {run: true})});
+    }
+    home = {...home, updv: {...v, plans}};
+  }
+  home = {...home, updOut: [...home.updOut.filter(x => x.id !== p.id), p]};
+  updTries = 0;
+  emit();
+  return p;
+}
+// noch nicht bestätigte Planungen erneut schicken (beim Öffnen); „jetzt“ nicht wiederholen, wenn schon älter als 5 Min.
+export function updResend(): UpdSet[] {
+  if (!home.updOut.length || updTries >= 3) {
+    return [];
+  }
+  updTries++;
+  return home.updOut;
+}
+
+// Geräte einrichten (23.12.): Stand nur vom gewählten Zuhause
+const fromBot = (from: string) => !!home.bot && from.toLowerCase() === home.bot.toLowerCase();
+export function setHomeZb(from: string, v: ZbView) {
+  if (fromBot(from)) {
+    home = {...home, zb: v, zbAt: Date.now()};
+    emit();
+  }
+}
+export function setHomeFlow(from: string, v: FlowView) {
+  if (fromBot(from)) {
+    home = {...home, flow: v, flowAt: Date.now()};
+    emit();
+  }
+}
+export function setHomeEdit(from: string, v: EditView) {
+  if (fromBot(from)) {
+    home = {...home, edit: v, editAt: Date.now()};
+    emit();
+  }
+}
+export function setHomeAuto(from: string, v: AutoView) {
+  if (fromBot(from)) {
+    home = {...home, auto: v, autoAt: Date.now()};
+    emit();
+  }
+}
+export function clearHomeFlow() {
+  home = {...home, flow: null, flowAt: 0};
+  emit();
 }

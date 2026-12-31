@@ -1,3 +1,55 @@
+# thalixcrypt for Home Assistant
+
+*Deutsche Anleitung weiter unten.*
+
+Your home gets its own thalixcrypt account and sends messages to your phone – end-to-end encrypted, like any other
+chat in thalixcrypt. You can reply to it and trigger automations.
+
+## Set up
+
+1. Start the add-on – there is nothing to configure.
+2. Home Assistant shows the notification **“Connect with thalixcrypt”** (bell in the side menu).
+   On your phone, tap **“Open in thalixcrypt”** and confirm. On a computer: type the code from the notification into
+   thalixcrypt under **Home → Enter code**. A code is valid for 30 minutes.
+3. Done – your home is called `yourname_home` and reports right away. Write **ping** to test the connection.
+
+Guide on your phone: https://thalixcrypt.de/home/setup
+
+For experts: **Allowed users** lets you add more usernames by hand. Only set the **name** if you want to run the home
+without connecting by tap – and don’t change it afterwards. Account and keys are stored only in the add-on folder.
+
+## Send a message (Home Assistant → phone)
+
+Fire the event `thalixcrypt_send`:
+
+```yaml
+alias: Kitchen window open
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.kitchen_window
+    to: "on"
+    for: "00:10:00"
+actions:
+  - event: thalixcrypt_send
+    event_data:
+      message: "The kitchen window has been open for 10 minutes"
+```
+
+Without `to` the message goes to all allowed users. To send it to one person: `to: username` (or a list).
+
+## Receive commands (phone → Home Assistant)
+
+Every message from an allowed user fires the event `thalixcrypt_message` (`from` = username, `text` = message).
+Messages from other users are ignored.
+
+---
+
+thalixcrypt is an independent project by Home Assistant fans and not an official Home Assistant product. It is not
+affiliated with, endorsed or reviewed by Nabu Casa or the Open Home Foundation. “Home Assistant” is a trademark of the
+Open Home Foundation and is only used to describe what the add-on works with.
+
+---
+
 # thalixcrypt für Home Assistant
 
 Dein Zuhause bekommt ein eigenes thalixcrypt-Konto und schickt dir Nachrichten aufs Handy –

@@ -133,12 +133,14 @@ export default function SecurityNumberScreen({route, navigation}: Props) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isReal, chat.partner]);
-  // Solange mein QR-Code hier zu sehen ist, darf ein Scan des Gegenübers mein Schild grün machen (0.131)
+  // Solange mein QR-Code hier zu sehen ist, darf ein Scan des Gegenübers mein Schild grün machen (0.131) –
+  // seit 0.157 nur mit der Zufallszahl, die im QR-Code steht (der Scanner schickt sie zurück)
+  const [qrN, setQrN] = useState('');
   useEffect(() => {
     if (!isReal || !keys) {
       return;
     }
-    const mark = () => messenger.noteQrShown(chat.partner as string);
+    const mark = () => setQrN(messenger.noteQrShown(chat.partner as string));
     mark();
     const id = setInterval(mark, 30000);
     return () => clearInterval(id);
@@ -150,12 +152,12 @@ export default function SecurityNumberScreen({route, navigation}: Props) {
     }
     const a = {name: username, key: keys.mine};
     const b = {name: chat.partner as string, key: keys.theirs};
-    const grid = makeQr(safetyQrText(a, b));
+    const grid = makeQr(safetyQrText(a, b) + (qrN ? ':' + qrN : ''));
     return {blocks: safetyNumber(a, b), qr: gridPath(grid), n: grid.length};
-  }, [keys, username, chat.partner]);
+  }, [keys, username, chat.partner, qrN]);
   const blocks = useMemo(() => real?.blocks ?? fakeNumberBlocks(chat.username), [real, chat.username]);
   const qrPath = useMemo(() => real?.qr ?? fakeQrPath(chat.username), [real, chat.username]);
-  const qrN = real?.n ?? QR_N;
+  const qrSize = real?.n ?? QR_N;
   const noKeys = isReal && keys === null;
   const firstName = chat.username.split(' ')[0];
 
@@ -228,7 +230,7 @@ export default function SecurityNumberScreen({route, navigation}: Props) {
           </Text>
         ) : (
           <View style={[styles.qrBox, {backgroundColor: accent}]}>
-            <Svg width={QR_SIZE} height={QR_SIZE} viewBox={`0 0 ${qrN} ${qrN}`}>
+            <Svg width={QR_SIZE} height={QR_SIZE} viewBox={`0 0 ${qrSize} ${qrSize}`}>
               <Path d={qrPath} fill={INK} fillRule="evenodd" />
             </Svg>
           </View>

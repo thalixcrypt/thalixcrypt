@@ -51,7 +51,7 @@ import java.util.concurrent.Executors
 class MediaModule(private val ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ctx), ActivityEventListener {
   companion object {
     const val MAX_BYTES = 4_400_000 // passt verschlüsselt ins Fotofach des Servers (6 MB Base64)
-    const val BIG_MAX = 500L * 1024 * 1024 // große Dateien (0.56; 0.124: 500 statt 100 MB), Server erlaubt das + Prüfwerte
+    const val BIG_MAX = 1024L * 1024 * 1024 // große Dateien (0.56; 0.124: 500 statt 100 MB; 20.12.: 1 GB), Server erlaubt das + Prüfwerte
     private val validName = Regex("^[A-Za-z0-9_-]{6,64}$")
     const val MAX_RECORD_MS = 5 * 60 * 1000
   }
@@ -80,6 +80,9 @@ class MediaModule(private val ctx: ReactApplicationContext) : ReactContextBaseJa
     worker.execute {
       val old = System.currentTimeMillis() - 86_400_000
       mediaDir().listFiles()?.filter { (it.name.endsWith(".part") || it.name.endsWith(".tmp")) && it.lastModified() < old }?.forEach { it.delete() }
+      // Prüfung 25.12.: unverschlüsselte Sprachaufnahmen eines abgebrochenen Laufs (Absturz, Akku) – gehören zu keiner Nachricht mehr
+      val rec = System.currentTimeMillis() - 2 * 60_000L
+      ctx.cacheDir.listFiles()?.filter { (it.name.startsWith("rec_") || it.name.startsWith("recm_")) && it.lastModified() < rec }?.forEach { it.delete() }
     }
   }
 

@@ -46,7 +46,7 @@ async function step(name, fn) {
 (async () => {
   const srv = spawn(process.execPath, ['server.js'], {
     cwd: path.join(__dirname, '..'),
-    env: {...process.env, CIPHER_PORT: String(PORT), CIPHER_DATA_DIR: DIR, CIPHER_UPDATES_DIR: DIR, CIPHER_FIREBASE_KEY: '/gibt/es/nicht'},
+    env: {...process.env, CIPHER_PORT: String(PORT), CIPHER_DATA_DIR: DIR, CIPHER_SAVE_GAP: '0', CIPHER_UPDATES_DIR: DIR, CIPHER_FIREBASE_KEY: '/gibt/es/nicht'},
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise(r => srv.stdout.once('data', r));
@@ -59,7 +59,7 @@ async function step(name, fn) {
     await api('POST', '/api/requests', {to: 'anna_k'}, ben);
 
     await step('Nutzer-Zähler liefert nur die Anzahl', async () => {
-      assert.deepEqual((await api('GET', '/api/stats/users')).body, {users: 3, humans: 3});
+      assert.deepEqual((await api('GET', '/api/stats/users')).body, {users: 3, humans: 3, all: 3, test: 0, home: 0, bot: 0});
     });
     await step('Ohne 12 Wörter kein Konto, E-Mail wird nicht gespeichert', async () => {
       const r = await api('POST', '/api/register', {username: 'Dora_K', password: 'probe-pw-1234', email: 'd@beispiel.de'});

@@ -269,7 +269,8 @@ async function runCmd(cmd) {
   if (k === 'gnew' || k === 'sgnew') { const [st, g] = await j('POST', '/api/groups', {members: a.split('+')}, t); (globalThis.__gnames ||= {})[g.id] = text; if (k === 'sgnew') (globalThis.__gsec ||= {})[g.id] = true; log('Gruppe angelegt', st, g.id, text); } // sgnew (17.11.): Gruppe im Geheimen Bereich
   if (k === 'gmeta') await gsay(a, {t: 'gmeta', name: text, sec: false});
   if (k === 'sgmeta') await gsay(a, {t: 'gmeta', name: text, sec: true}); // Gruppe im Geheimen Bereich benennen (17.11.)
-  if (k === 'verify') { const c = await code(a); await say(a, {t: 'verify', code: c}, false); }
+  // verify:<peer>[:<n>] – n = Zufallszahl aus dem QR-Code des Gegenübers (wie ein echter Scan seit 0.157)
+  if (k === 'verify') { const c = await code(a); await say(a, {t: 'verify', code: c, ...(rest[0] ? {n: rest[0]} : {})}, false); }
   if (k === 'trust') log('Vertrauen', a, JSON.stringify(await s.trust(a)));
 }
 for (const c of CMDS.filter(c => !c.startsWith('@'))) await runCmd(c);

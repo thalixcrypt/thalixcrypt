@@ -18,13 +18,19 @@ type Props = {
   onUsername: () => void;
   onQr: () => void;
   onShareName: () => void;
+  onClose?: () => void; // 25.12.: Karte über der Liste (nur Support/Zuhause da) – ✕ blendet 7 Tage aus
 };
 
-export default function FindFriendsCard({username, busy, note, onInvite, onUsername, onQr, onShareName}: Props) {
+export default function FindFriendsCard({username, busy, note, onInvite, onUsername, onQr, onShareName, onClose}: Props) {
   return (
     <View style={styles.wrap}>
       <View style={styles.card}>
-        <Text style={styles.title}>{t('Mit wem willst du schreiben?')}</Text>
+        {onClose ? (
+          <Pressable onPress={onClose} hitSlop={12} style={styles.close} accessibilityLabel={t('Ausblenden')}>
+            <Text style={styles.closeText}>✕</Text>
+          </Pressable>
+        ) : null}
+        <Text style={[styles.title, onClose && styles.titleX]}>{t('Mit wem willst du schreiben?')}</Text>
         <Text style={styles.text}>{t('thalixcrypt kennt dein Telefonbuch nicht – darum lädst du deine Freunde selbst ein.')}</Text>
 
         <Pressable onPress={onInvite} disabled={busy} style={({pressed}) => [styles.big, styles.prim, pressed && styles.pressed]}>
@@ -66,9 +72,12 @@ export default function FindFriendsCard({username, busy, note, onInvite, onUsern
 }
 
 const styles = StyleSheet.create({
-  wrap: {paddingHorizontal: 16, paddingTop: 14},
+  wrap: {paddingHorizontal: 16, paddingTop: 14, paddingBottom: 6},
   card: {backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: 22, padding: 18},
   title: {color: colors.textPrimary, fontSize: 22, fontWeight: '800', letterSpacing: -0.3},
+  titleX: {paddingRight: 28},
+  close: {position: 'absolute', right: 14, top: 12, zIndex: 1},
+  closeText: {color: colors.textSecondary, fontSize: 20},
   text: {color: colors.textSecondary, fontSize: 14.5, lineHeight: 21, marginTop: 6, marginBottom: 6},
   big: {
     flexDirection: 'row',
