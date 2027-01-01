@@ -4,7 +4,8 @@ import React, {useEffect, useRef, useState} from 'react';
 import {View, Text, StyleSheet, Pressable, Modal, Vibration, Animated, AccessibilityInfo, Linking} from 'react-native';
 import Svg, {Defs, Pattern, Polygon, Rect} from 'react-native-svg';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {t, dateLocale, deviceRegion} from '../lib/i18n';
+import {t, dateLocale} from '../lib/i18n';
+import {emNumbers} from '../lib/emergency';
 import {useAppState} from '../state/AppState';
 import {useHome, ackHomeAlarm, closeHomeAlarm, type AlarmDone, DEMO_ALARM, DEMO_MS, endAlarmDemo} from '../home/homeStore';
 import {navRef} from '../navigation/navRef';
@@ -184,8 +185,8 @@ function DemoAlarm({at}: {at: number}) {
     }, 250);
     return () => clearInterval(iv);
   }, [at]);
-  const region = deviceRegion();
-  const call = region === 'US' || region === 'CA' ? t('📞 911 anrufen') : region === 'DE' ? t('📞 110 Polizei') : t('📞 112 anrufen');
+  const em = emNumbers();
+  const call = em.police === em.call ? t('📞 {nr} anrufen', {nr: em.call}) : t('📞 {nr} Polizei', {nr: em.police});
   return (
     <Modal visible transparent={false} animationType="fade" onRequestClose={endAlarmDemo}>
       <View style={[styles.full, {paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24}]}>
@@ -301,9 +302,8 @@ export function HomeAlarmHost() {
   const me = username.toLowerCase();
   const others = (alarm.to ?? []).filter(u => u !== me).map(nameOf);
   const burglar = alarm.k === 'alarm';
-  // Notrufnummern nach Land des Handys: USA/Kanada 911, Deutschland bei Einbruch 110 + 112, sonst 112
-  const region = deviceRegion();
-  const nanp = region === 'US' || region === 'CA';
+  const em = emNumbers(); // Vorschlag nach Land oder selbst eingetragen (30.12.)
+  const two = burglar && em.police !== em.call;
   return (
     <Modal visible transparent={false} animationType="fade" onRequestClose={closeHomeAlarm}>
       <View style={[styles.full, {paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24}]}>
@@ -344,23 +344,20 @@ export function HomeAlarmHost() {
             <Text style={styles.btnOText}>{burglar ? t('Fehlalarm – Sirene aus') : t('Fehlalarm')}</Text>
           </Pressable>
         ) : null}
-        {/* 30.11. (Hinweis aus der Home-Assistant-Gruppe): bei Einbruch zuerst die Polizei (110), 112 daneben */}
+        {/* 30.11. (Hinweis aus der Home-Assistant-Gruppe): bei Einbruch zuerst die Polizei, Notruf daneben */}
         <View style={styles.callRow}>
-          {nanp ? (
-            <Pressable style={({pressed}) => [styles.btn, styles.btnC, styles.callBtn, pressed && styles.pressed]} onPress={() => Linking.openURL('tel:911')}>
-              <Text style={styles.btnCText}>{t('📞 911 anrufen')}</Text>
+          {two ? (
+            <Pressable style={({pressed}) => [styles.btn, styles.btnC, styles.callBtn, pressed && styles.pressed]} onPress={() => Linking.openURL('tel:' + em.police)}>
+              <Text style={styles.btnCText} numberOfLines={1} adjustsFontSizeToFit>
+                {t('📞 {nr} Polizei', {nr: em.police})}
+              </Text>
             </Pressable>
           ) : null}
-          {nanp ? null : burglar && region === 'DE' ? (
-            <Pressable style={({pressed}) => [styles.btn, styles.btnC, styles.callBtn, pressed && styles.pressed]} onPress={() => Linking.openURL('tel:110')}>
-              <Text style={styles.btnCText}>{t('📞 110 Polizei')}</Text>
-            </Pressable>
-          ) : null}
-          {nanp ? null : (
-            <Pressable style={({pressed}) => [styles.btn, styles.btnC, styles.callBtn, pressed && styles.pressed]} onPress={() => Linking.openURL('tel:112')}>
-              <Text style={styles.btnCText}>{burglar && region === 'DE' ? t('📞 112 Notruf') : t('📞 112 anrufen')}</Text>
-            </Pressable>
-          )}
+          <Pressable style={({pressed}) => [styles.btn, styles.btnC, styles.callBtn, pressed && styles.pressed]} onPress={() => Linking.openURL('tel:' + em.call)}>
+            <Text style={styles.btnCText} numberOfLines={1} adjustsFontSizeToFit>
+              {two ? t('📞 {nr} Notruf', {nr: em.call}) : t('📞 {nr} anrufen', {nr: em.call})}
+            </Text>
+          </Pressable>
         </View>
         <Text style={styles.note}>{alarm.done?.keep ? doneText(alarm.done, alarm.k, nameOf(alarm.done.by)) : others.length ? t('Auch an: {names} · noch niemand reagiert', {names: others.join(', ')}) : t('Wer „Ich kümmere mich“ tippt, wird den anderen angezeigt.')}</Text>
         <Pressable onPress={openHome} hitSlop={10}>

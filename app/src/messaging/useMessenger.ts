@@ -24,7 +24,8 @@ import {clock, listTime} from '../lib/time';
 import {clockOf, big as bigFile, AUTO_DOWNLOAD_BYTES} from '../lib/media';
 import {setBackgroundFetch} from '../lib/push';
 import {APP_BUILD} from '../state/appVersion';
-import {setHomeState, setHomeScan, setHomeNet, setHomeRules, setHomeRc, homeAlarmIn, setHomeKeyChanged, clearHomeKeyChanged, justPaired, usePaired, setHomeFam, homeGone, setHomeNotes, setHomeSay, setHomeErr, setHomeSndRes, setHomeMon, setHomeUpdView, setHomeZb, setHomeFlow, setHomeAuto, setHomeEdit, sayHeardBy, sayOutgoing} from '../home/homeStore';
+import {initProve, pairMsgIn, proveMember, provePending} from '../home/homeProve';
+import {currentHomeBot, currentHomeFam, famKeySteps, famNotTold, mySecret, noteMySecret, checkHomeLinks, setHomeState, setHomeScan, setHomeNet, setHomeRules, setHomeRc, homeAlarmIn, setHomeKeyChanged, clearHomeKeyChanged, justPaired, usePaired, setHomeFam, homeGone, setHomeNotes, setHomeSay, setHomeErr, setHomeSndRes, setHomeMon, setHomeUpdView, setHomeZb, setHomeFlow, setHomeAuto, setHomeEdit, sayHeardBy, sayOutgoing} from '../home/homeStore';
 import {type MonSet} from '../home/haMon';
 import {type UpdSet} from '../home/haUpd';
 import type {FlowReq, ZbReq} from '../home/haSetup';
@@ -734,9 +735,13 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
     }
   }, [updateChats]);
 
+  const famKeysRef = useRef<() => Promise<void>>(async () => {});
   // ---------- Eingegangene Umschläge verarbeiten
   const handleEnvelopes = useCallback(
-    (envs: Envelope[]) => {
+    (all: Envelope[]) => {
+      // Zuhause, das sich noch nicht ausgewiesen hat: nichts annehmen außer der Prüfung selbst (Prüfung 0.160, vorher kamen
+      // normale Chat-Nachrichten und Alarmkarten durch)
+      const envs = all.filter(e => e.group || !provePending(e.from) || open(e.payload)?.t === 'ha-pair');
       // Geheimer Bereich zu (17.11.): Änderungen an älteren geheimen Nachrichten zusätzlich einwerfen – sie werden
       // nach der PIN noch einmal verarbeitet (wiederholt verarbeiten schadet nicht: gleiches Ergebnis)
       const pub = sealedNow() ? secretPub() : null;
@@ -767,6 +772,20 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
         if (v && v.t === 'call') {
           callHandlerRef.current(env.from, v); // Anrufe (0.33): nur Ende-zu-Ende-verschlüsselt
         }
+        if (v && v.t === 'fam-sec') {
+          const from = env.from;
+          (async () => {
+            // nur von jemandem, mit dem ich auch einen Chat habe (Prüfung 01.01.2027)
+            const known = chatsRef.current.some(x => !x.groupId && !!x.partner && keyOf(x.partner) === keyOf(from));
+            if (known && !(await e2eT()?.trust?.(from).catch(() => null))?.changed) {
+              noteMySecret(from, v.s, false);
+              const bot = currentHomeBot();
+              if (bot) {
+                transportRef.current?.send(bot, rid(), seal({t: 'ha-fam-req'}), false).catch(() => {}); // Antwort startet die Prüfung
+              }
+            }
+          })().catch(() => {});
+        }
         if (v && v.t === 'avatar') {
           avatarInRef.current(env.from, v); // Profilbild eines Kontakts (0.37), nur Ende-zu-Ende
         }
@@ -792,6 +811,15 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
               await e2eT()?.ackChanged?.(from); // gerade selbst neu verbunden → neuen Schlüssel annehmen (einmal)
               clearHomeKeyChanged(from);
             }
+            if (v && v.t === 'ha-pair') {
+              if (keyOf(currentHomeBot() ?? '') === keyOf(from)) {
+                await pairMsgIn(from, v.p); // Schlüssel beim Verbinden prüfen (31.12.), nur mit meinem Zuhause
+              }
+              return;
+            }
+            if (provePending(from)) {
+              return; // noch nicht geprüft → keinen Stand, keine Meldung annehmen
+            }
             if (v && v.t === 'ha-state') {
               // Zuhause (01.11.): Stand vom Home-Assistant-Bot, nur Ende-zu-Ende. Ein anderer Kontakt darf den bekannten Bot nicht
               // ersetzen (Sicherheitsprüfung 16.11.) – nur wenn der alte Bot kein Kontakt mehr ist.
@@ -812,6 +840,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
             }
             if (v && v.t === 'ha-fam') {
               setHomeFam(from, v.f); // Familie (18.11.)
+              await famKeysRef.current();
             }
             if (v && v.t === 'ha-gone') {
               homeGone(from); // aus diesem Zuhause entfernt (18.11.)
@@ -964,7 +993,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
               }
               continue;
             }
-            if (c.t === 'del' || c.t === 'clear' || c.t === 'move' || c.t === 'verify' || c.t === 'note' || c.t === 'note-del' || c.t === 'call' || c.t === 'avatar' || c.t === 'avatar-req' || c.t === 'ha-req' || c.t === 'ha-state' || c.t === 'ha-cmd' || c.t === 'ha-scan' || c.t === 'ha-add' || c.t === 'ha-scan-res' || c.t === 'ha-net-req' || c.t === 'ha-net' || c.t === 'ha-rules-req' || c.t === 'ha-rules' || c.t === 'ha-rules-set' || c.t === 'ha-arm' || c.t === 'ha-ack' || c.t === 'ha-rc-req' || c.t === 'ha-rc' || c.t === 'ha-rc-key' || c.t === 'ha-rc-learn' || c.t === 'ha-rc-del' || c.t === 'ha-fam-req' || c.t === 'ha-fam' || c.t === 'ha-fam-set' || c.t === 'ha-gone' || c.t === 'ha-notes-req' || c.t === 'ha-notes' || c.t === 'ha-say' || c.t === 'ha-say-req' || c.t === 'ha-say-stop' || c.t === 'ha-say-st' || c.t === 'ha-radio' || c.t === 'ha-kind' || c.t === 'ha-err' || c.t === 'ha-mon-req' || c.t === 'ha-mon' || c.t === 'ha-mon-set' || c.t === 'ha-upd-req' || c.t === 'ha-upd' || c.t === 'ha-upd-set' || c.t === 'ha-zb' || c.t === 'ha-zb-st' || c.t === 'ha-flow' || c.t === 'ha-flow-st' || c.t === 'ha-auto' || c.t === 'ha-auto-st' || c.t === 'ha-edit' || c.t === 'ha-edit-st' || c.t === 'ha-snd-test' || c.t === 'ha-snd-res') {
+            if (c.t === 'del' || c.t === 'clear' || c.t === 'move' || c.t === 'verify' || c.t === 'note' || c.t === 'note-del' || c.t === 'call' || c.t === 'avatar' || c.t === 'avatar-req' || c.t === 'ha-req' || c.t === 'ha-state' || c.t === 'ha-cmd' || c.t === 'ha-scan' || c.t === 'ha-add' || c.t === 'ha-scan-res' || c.t === 'ha-net-req' || c.t === 'ha-net' || c.t === 'ha-rules-req' || c.t === 'ha-rules' || c.t === 'ha-rules-set' || c.t === 'ha-arm' || c.t === 'ha-ack' || c.t === 'ha-rc-req' || c.t === 'ha-rc' || c.t === 'ha-rc-key' || c.t === 'ha-rc-learn' || c.t === 'ha-rc-del' || c.t === 'ha-fam-req' || c.t === 'ha-fam' || c.t === 'ha-fam-set' || c.t === 'ha-gone' || c.t === 'ha-notes-req' || c.t === 'ha-notes' || c.t === 'ha-say' || c.t === 'ha-say-req' || c.t === 'ha-say-stop' || c.t === 'ha-say-st' || c.t === 'ha-radio' || c.t === 'ha-kind' || c.t === 'ha-err' || c.t === 'ha-mon-req' || c.t === 'ha-mon' || c.t === 'ha-mon-set' || c.t === 'ha-upd-req' || c.t === 'ha-upd' || c.t === 'ha-upd-set' || c.t === 'ha-zb' || c.t === 'ha-zb-st' || c.t === 'ha-flow' || c.t === 'ha-flow-st' || c.t === 'ha-auto' || c.t === 'ha-auto-st' || c.t === 'ha-edit' || c.t === 'ha-edit-st' || c.t === 'ha-snd-test' || c.t === 'ha-snd-res' || c.t === 'ha-pair' || c.t === 'fam-sec') {
               continue;
             }
             const gArea: Area = c.sec ? 'secret' : 'open';
@@ -1040,7 +1069,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
           if (metaRef.current.pendingDeletes.some(n => keyOf(n) === keyOf(env.from))) {
             continue; // Chat wird gerade für beide gelöscht
           }
-          if (c.t === 'gmeta' || c.t === 'gpic' || c.t === 'gpic-req' || c.t === 'verify' || c.t === 'note' || c.t === 'note-del' || c.t === 'call' || c.t === 'avatar' || c.t === 'avatar-req' || c.t === 'gmeta-req' || c.t === 'ha-req' || c.t === 'ha-state' || c.t === 'ha-cmd' || c.t === 'ha-scan' || c.t === 'ha-add' || c.t === 'ha-scan-res' || c.t === 'ha-net-req' || c.t === 'ha-net' || c.t === 'ha-rules-req' || c.t === 'ha-rules' || c.t === 'ha-rules-set' || c.t === 'ha-arm' || c.t === 'ha-ack' || c.t === 'ha-rc-req' || c.t === 'ha-rc' || c.t === 'ha-rc-key' || c.t === 'ha-rc-learn' || c.t === 'ha-rc-del' || c.t === 'ha-fam-req' || c.t === 'ha-fam' || c.t === 'ha-fam-set' || c.t === 'ha-gone' || c.t === 'ha-notes-req' || c.t === 'ha-notes' || c.t === 'ha-say' || c.t === 'ha-say-req' || c.t === 'ha-say-stop' || c.t === 'ha-say-st' || c.t === 'ha-radio' || c.t === 'ha-kind' || c.t === 'ha-err' || c.t === 'ha-mon-req' || c.t === 'ha-mon' || c.t === 'ha-mon-set' || c.t === 'ha-upd-req' || c.t === 'ha-upd' || c.t === 'ha-upd-set' || c.t === 'ha-zb' || c.t === 'ha-zb-st' || c.t === 'ha-flow' || c.t === 'ha-flow-st' || c.t === 'ha-auto' || c.t === 'ha-auto-st' || c.t === 'ha-edit' || c.t === 'ha-edit-st' || c.t === 'ha-snd-test' || c.t === 'ha-snd-res') {
+          if (c.t === 'gmeta' || c.t === 'gpic' || c.t === 'gpic-req' || c.t === 'verify' || c.t === 'note' || c.t === 'note-del' || c.t === 'call' || c.t === 'avatar' || c.t === 'avatar-req' || c.t === 'gmeta-req' || c.t === 'ha-req' || c.t === 'ha-state' || c.t === 'ha-cmd' || c.t === 'ha-scan' || c.t === 'ha-add' || c.t === 'ha-scan-res' || c.t === 'ha-net-req' || c.t === 'ha-net' || c.t === 'ha-rules-req' || c.t === 'ha-rules' || c.t === 'ha-rules-set' || c.t === 'ha-arm' || c.t === 'ha-ack' || c.t === 'ha-rc-req' || c.t === 'ha-rc' || c.t === 'ha-rc-key' || c.t === 'ha-rc-learn' || c.t === 'ha-rc-del' || c.t === 'ha-fam-req' || c.t === 'ha-fam' || c.t === 'ha-fam-set' || c.t === 'ha-gone' || c.t === 'ha-notes-req' || c.t === 'ha-notes' || c.t === 'ha-say' || c.t === 'ha-say-req' || c.t === 'ha-say-stop' || c.t === 'ha-say-st' || c.t === 'ha-radio' || c.t === 'ha-kind' || c.t === 'ha-err' || c.t === 'ha-mon-req' || c.t === 'ha-mon' || c.t === 'ha-mon-set' || c.t === 'ha-upd-req' || c.t === 'ha-upd' || c.t === 'ha-upd-set' || c.t === 'ha-zb' || c.t === 'ha-zb-st' || c.t === 'ha-flow' || c.t === 'ha-flow-st' || c.t === 'ha-auto' || c.t === 'ha-auto-st' || c.t === 'ha-edit' || c.t === 'ha-edit-st' || c.t === 'ha-snd-test' || c.t === 'ha-snd-res' || c.t === 'ha-pair' || c.t === 'fam-sec') {
             continue; // verify: siehe onVerifyMsg (braucht die Schlüssel, läuft nebenher); call: siehe callHandlerRef
           }
           if (c.t === 'edit' || c.t === 'react') {
@@ -1518,6 +1547,8 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
     setIncoming(r.data.incoming);
     setOutgoing(out);
     const deleting = new Set(metaRef.current.pendingDeletes.map(keyOf));
+    const had = new Set(chatsRef.current.filter(c => c.partner && !c.pending).map(c => keyOf(c.partner as string)));
+    checkHomeLinks(contacts.filter(c => !deleting.has(keyOf(c.username))), u => had.has(keyOf(u)));
     const contactKeys = new Set(contacts.map(c => keyOf(c.username)));
     const outKeys = new Set(out.map(o => keyOf(o.to)));
     updateChats(list => {
@@ -2431,11 +2462,81 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
     [updateMeta],
   );
 
+  // Familie mit einem Link ins Zuhause (31.12.): Kennzeichen des Links merken, damit die App weiß, wer darüber kommt
+  const createHomeInvite = useCallback(
+    async (): Promise<{url: string; id: string} | null> => {
+      const t = transportRef.current;
+      const r = t ? await t.createInvite(true) : null;
+      if (!r?.ok) {
+        return null;
+      }
+      updateMeta(m => ({...m, inviteAreas: {...m.inviteAreas, [r.data.id]: 'open'}}));
+      return {url: inviteUrl(r.data.token) + '?z=1', id: r.data.id};
+    },
+    [updateMeta],
+  );
+
   // Zuhause (01.11.): Stand anfordern bzw. Gerät schalten – direkt, ohne Weckruf, nicht gespeichert
   const sendHome = useCallback(async (bot: string, c: {t: 'ha-req'; p?: string[]} | {t: 'ha-cmd'; c: HaCmd} | {t: 'ha-scan'} | {t: 'ha-add'; key: string} | {t: 'ha-net-req'} | {t: 'ha-rules-req'} | {t: 'ha-rules-set'; rules: HaRule[]; ac?: AlarmCfg} | {t: 'ha-arm'; on: boolean; m?: ArmMode; code?: string} | {t: 'ha-ack'; id: string; how: 'me' | 'false'} | {t: 'ha-rc-req'} | {t: 'ha-rc-key'; d: RcDev; k: string} | {t: 'ha-rc-learn'; d: RcDev; k: string; n?: string} | {t: 'ha-rc-del'; d: RcDev; k: string} | {t: 'ha-fam-req'} | {t: 'ha-fam-set'; s: FamSet} | {t: 'ha-notes-req'} | {t: 'ha-say'; r: SayReq} | {t: 'ha-say-req'} | {t: 'ha-say-stop'; id: string; by?: string} | {t: 'ha-radio'; r: RadioSet} | {t: 'ha-kind'; id: string; k: 'door' | 'window' | 'motion'} | {t: 'ha-mon-req'} | {t: 'ha-mon-set'; s: MonSet} | {t: 'ha-upd-req'} | {t: 'ha-upd-set'; s: UpdSet} | {t: 'ha-zb'; r: ZbReq} | {t: 'ha-flow'; r: FlowReq} | {t: 'ha-auto'; r: AutoReq} | {t: 'ha-edit'; r: EditReq} | {t: 'ha-snd-test'; k: RuleKind}) => {
     const t = transportRef.current;
+    if (provePending(bot)) {
+      return false; // noch nicht geprüft → auch nichts hinschicken (Codes, Passwörter aus der Einrichtung)
+    }
     // App-Sprache mitschicken → das Zuhause schreibt seine Meldungen in dieser Sprache (29.12.)
     return t ? (await t.send(bot, rid(), seal(c.t === 'ha-req' ? {...c, l: getLang()} : c), false)).ok : false;
+  }, []);
+
+  // Schlüssel der Familie prüfen (31.12., home/homeFamKey.ts): nach jeder Familienliste des Zuhauses. Besitzer verteilt die
+  // Geheimnisse, Mitglied weist sich aus – beides von selbst.
+  famKeysRef.current = async () => {
+    const t = transportRef.current;
+    const bot = currentHomeBot();
+    const me = ownerRef.current;
+    if (!t || !bot || !me) {
+      return;
+    }
+    const mine = mySecret(me);
+    if (mine) {
+      proveMember(bot, mine.s, mine.sure);
+    }
+    if (currentHomeFam()?.owner !== me.toLowerCase() || provePending(bot)) {
+      return;
+    }
+    const r = famKeySteps(u => chatsRef.current.some(c => !c.groupId && !!c.partner && keyOf(c.partner) === u));
+    for (const s of r?.home ?? []) {
+      await t.send(bot, rid(), seal({t: 'ha-fam-set', s}), false);
+    }
+    for (const x of r?.member ?? []) {
+      if (!(await t.send(x.u, rid(), seal({t: 'fam-sec', s: x.s}), false)).ok) {
+        famNotTold(x.u);
+      }
+    }
+  };
+
+  // Schlüssel des Zuhauses prüfen (31.12.): Schritte verschicken, Schlüssel nachsehen, Ergebnis merken
+  useEffect(() => {
+    initProve({
+      send: async (bot, p) => (await transportRef.current?.send(bot, rid(), seal({t: 'ha-pair', p}), false))?.ok ?? false,
+      keys: async bot => (await e2eT()?.fingerprint?.(bot)) ?? null,
+      me: () => ownerRef.current,
+      verified: async (bot, key) => {
+        const good = (await e2eT()?.setVerified?.(bot, true, key)) ?? false;
+        if (good) {
+          usePaired(); // geprüft → kein weiterer Schlüsselwechsel ohne Warnung
+        }
+        await syncTrustRef.current(bot);
+        return good;
+      },
+      accept: async bot => {
+        if ((await e2eT()?.trust?.(bot).catch(() => null))?.changed) {
+          await e2eT()?.ackChanged?.(bot);
+          clearHomeKeyChanged(bot);
+        }
+      },
+      ready: bot => {
+        transportRef.current?.send(bot, rid(), seal({t: 'ha-req', l: getLang()}), false).catch(() => {});
+      },
+    });
   }, []);
 
   // Durchsage (23.11.): Aufnahme (m4a, Base64) wie ein Foto verschlüsseln, nur für den Bot ins Fotofach (1 Std.), dann ha-say
@@ -3353,7 +3454,8 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
   // jemand, der sich in die Verbindung gemogelt hat, das Schild selbst grün machen.
   const onVerifyMsg = useCallback(async (from: string, code: string, n?: string) => {
     const t = e2eT();
-    if (!t?.checkCode || !t.setVerified || (await t.checkCode(from)) !== code) {
+    const shown = await t?.fingerprint?.(from); // vor dem Vergleich: genau dieser Schlüssel bekommt den Haken
+    if (!t?.checkCode || !t.setVerified || !shown || (await t.checkCode(from)) !== code) {
       return;
     }
     const k = keyOf(from);
@@ -3369,7 +3471,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
     if (byLink) {
       updateMeta(m => ({...m, checkNonces: {...m.checkNonces, [k]: fresh.filter(x => x.n !== n)}}));
     }
-    await t.setVerified(from, true);
+    await t.setVerified(from, true, shown.theirs);
     await syncTrust(from);
   }, [syncTrust, updateMeta]);
   onVerifyMsgRef.current = onVerifyMsg;
@@ -3562,6 +3664,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
     acceptRequest,
     declineRequest,
     createInvite,
+    createHomeInvite,
     inviteInfo,
     sendHome,
     acceptInvite,
@@ -3575,7 +3678,7 @@ export function useMessenger({loaded, token, username, onAuthLost}: {loaded: boo
     // metaRev: Spitznamen/Profilbilder stehen in metaRef → bei Änderung neu ausgeben
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [noteQrShown, clearAllMessages, moveChatToSecret, setSosContacts, sendSos, endSos, mode, e2eStatus, e2eFingerprint, checkLink, applyCheck, verifyQr, setNoteHandler, sendNoteCtl, contacts, setVerified, ackChanged, groupE2E, online, chats, incoming, outgoing, sendText, startChat, openWith, editMessage, reactMessage, forwardMessage, setTimer, sendPhoto, sendMedia, sendHomeSay, setPerson, setChatLook, setMyAvatar, setContactPic, setGroupPic, metaRev, forwardPhoto, requestDownload, blockContact, setMute, netIssue, chatsLoaded, refreshNow, retryMessage, sendCallSignal, addInfo, setCallHandler, createGroup, addGroupMember, removeGroupMember,
-    makeGroupAdmin, leaveGroup, deleteMessages, acceptRequest, declineRequest, createInvite,
+    makeGroupAdmin, leaveGroup, deleteMessages, acceptRequest, declineRequest, createInvite, createHomeInvite,
     inviteInfo, sendHome, acceptInvite, deleteChat, deleteContact, wipe, clearLocal, setActiveChat]);
 }
 

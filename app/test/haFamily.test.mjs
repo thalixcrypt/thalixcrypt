@@ -2,7 +2,7 @@
 // © 2026 thalixcrypt
 // node --import ./test/ts-resolve.mjs test/haFamily.test.mjs
 import assert from 'node:assert/strict';
-import {applyFamSet, famView, validFamSet, validFamView, famCanControl, MAX_FAMILY} from '../src/home/haFamily.ts';
+import {applyFamSet, famView, validFamSet, validFamView, famCanControl, famProven, MAX_FAMILY} from '../src/home/haFamily.ts';
 
 const empty = {v: 1, m: {}, gone: []};
 let n = 0;
@@ -53,6 +53,30 @@ ok('Ansicht: Besitzer alles, andere nur sich', () => {
   const f = {v: 7, m: {lena: {r: 'fam', st: 'ok', at: 1}, max: {r: 'msg', st: 'inv', at: 2, req: 3}}, gone: []};
   assert.equal(famView(f, 'anna', 'ANNA').list.length, 2);
   assert.deepEqual(famView(f, 'anna', 'lena').list, [{u: 'lena', r: 'fam', st: 'ok', at: 1}]);
+});
+ok('Schlüssel der Familie (31.12.): neu = nur Meldungen bis geprüft, Bestand behält Rechte', () => {
+  const S = 'ab'.repeat(16), T = 'cd'.repeat(16), B = 'anna', set = (f, x) => applyFamSet(f, validFamSet(x), B, B, 9);
+  let f = set({v: 1, m: {}, gone: []}, {u: 'lena', r: 'fam', s: S});
+  assert.deepEqual(f.m.lena, {r: 'fam', st: 'inv', at: 9, s: S, lim: true});
+  f = {...f, m: {lena: {...f.m.lena, st: 'ok'}}};
+  assert.equal(famCanControl(f, 'lena'), false, 'ungeprüft steuert nichts');
+  assert.equal(famView(f, B, 'lena', x => x.slice(0, 12)).list[0].r, 'msg');
+  const v = famView(f, B, B, x => x.slice(0, 12));
+  assert.deepEqual([v.sk, v.list[0].r, v.list[0].lim, v.list[0].w], [1, 'fam', true, S.slice(0, 12)]);
+  assert.equal(JSON.stringify(v).includes(S), false, 'Geheimnis nie in der Ansicht');
+  assert.equal(famView(f, B, 'lena', x => x.slice(0, 12)).list[0].w, 'abababababab');
+  assert.equal(set(f, {u: 'lena', r: 'fam', s: S}), null, 'Wiederholung ändert nichts');
+  assert.equal(applyFamSet(f, {u: 'lena', r: 'fam', free: true}, 'lena', B, 9), null, 'nur der Besitzer gibt frei');
+  assert.equal(famCanControl(set(f, {u: 'lena', r: 'fam', free: true}), 'lena'), true);
+  assert.equal(famCanControl(set(f, {u: 'lena', r: 'msg'}), 'lena'), false);
+  assert.equal(set(set(f, {u: 'lena', r: 'msg'}), {u: 'lena', r: 'fam'}).m.lena.lim, true, 'Rolle hin und her hebt die Sperre nicht auf');
+  const g = famProven(f, 'lena');
+  assert.deepEqual(g.m.lena, {r: 'fam', st: 'ok', at: 9, chk: true});
+  assert.equal(set(g, {u: 'lena', r: 'fam', s: T}), null, 'geprüft braucht kein neues Geheimnis');
+  const alt = {v: 1, m: {max: {r: 'fam', st: 'ok', at: 1}}, gone: []}, h = set(alt, {u: 'max', r: 'fam', s: T});
+  assert.equal(h.m.max.s, T);
+  assert.equal(famCanControl(h, 'max'), true, 'wer schon dabei war, behält seine Rechte');
+  assert.deepEqual(validFamView(JSON.parse(JSON.stringify(v))), v);
 });
 ok('Prüfung eingehender Daten', () => {
   assert.equal(validFamSet({u: 'A b', r: 'fam'}), null);

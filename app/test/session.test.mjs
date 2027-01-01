@@ -243,6 +243,24 @@ await step('Willkommen erneut zugestellt, während die Verbindung läuft → abg
   assert.equal((await hana.s.open('gus', env(), w3.payload, () => {})).payload, p0('dritte'), 'Verbindung läuft normal weiter');
 });
 
+await step('Geprüft gilt nur für genau den geprüften Schlüssel; Hinweis trotz Sperre (Prüfung 0.160)', async () => {
+  const ida = phone('ida'), jan = phone('jan'), evil = phone('jan');
+  await ida.upload(1); await jan.upload(2);
+  const w = await ida.s.seal('jan', p0('hallo'));
+  await jan.s.open('ida', env(), w.before[0], () => {});
+  const good = (await ida.s.fingerprint('jan')).theirs;
+  // Server tauscht den Schlüssel von jan, bevor der Haken gesetzt wird
+  await evil.upload(3);
+  server.jan = server.jan.slice(-3);
+  await ida.s.open('jan', env(), REKEY, () => {});
+  await assert.rejects(ida.s.seal('jan', p0('an den Falschen')), 'neuer Schlüssel → nichts senden');
+  assert.equal(await ida.s.setVerified('jan', true, good), false, 'anderer Schlüssel → kein Haken');
+  const tr = await ida.s.trust('jan');
+  assert.deepEqual([tr.verified, tr.changed, tr.held], [false, true, true]);
+  assert.equal((await ida.s.seal('jan', p0('fester Hinweis'), true)).e2e, true, 'fester Hinweis darf raus');
+  await assert.rejects(ida.s.seal('jan', p0('normal')), 'danach weiter gesperrt');
+});
+
 await step('Schutz vor Herunterstufen: war verschlüsselt → kein Klartext senden/annehmen', async () => {
   anna.peers.set('ben', JSON.stringify({...JSON.parse(anna.peers.get('ben')), groups: {}}));
   server.ben = [];

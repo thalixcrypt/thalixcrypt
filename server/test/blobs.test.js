@@ -57,7 +57,14 @@ async function step(name, fn) {
     const carl = await newUser('Carl_B');
     await api('POST', '/api/requests', {to: 'ben_b'}, anna);
     await api('POST', '/api/requests', {to: 'anna_b'}, ben);
-    const DATA = 'QUJD'.repeat(1000);
+    // Der Server löscht die Datei nebenher – bis zu 2 s warten
+const gone = async f => {
+  for (let i = 0; i < 40 && fs.existsSync(f); i++) {
+    await new Promise(r => setTimeout(r, 50));
+  }
+  assert.ok(!fs.existsSync(f));
+};
+const DATA = 'QUJD'.repeat(1000);
     let id;
 
     await step('Foto nur an Kontakte', async () => {
@@ -76,7 +83,7 @@ async function step(name, fn) {
     await step('Nach Abholung sofort gelöscht (auch die Datei)', async () => {
       await api('POST', `/api/blobs/${id}/done`, {}, ben);
       assert.equal((await api('GET', '/api/blobs/' + id, null, ben)).status, 404);
-      assert.ok(!fs.existsSync(path.join(DIR, 'blobs', id)));
+      await gone(path.join(DIR, 'blobs', id));
     });
     await step('Absender kann sein Foto sofort löschen', async () => {
       const r = await api('POST', '/api/blobs', {data: DATA, to: ['ben_b']}, anna);
@@ -107,12 +114,12 @@ async function step(name, fn) {
       assert.ok(Buffer.from(await g.arrayBuffer()).equals(big));
       await api('POST', `/api/blobs/${rid}/done`, {}, ben);
       for (let i = 0; i < 20 && fs.existsSync(path.join(DIR, 'blobs', rid)); i++) await new Promise(r => setTimeout(r, 50)); // Löschen läuft im Hintergrund
-      assert.ok(!fs.existsSync(path.join(DIR, 'blobs', rid)));
+      await gone(path.join(DIR, 'blobs', rid));
       const r2 = await raw('/api/blobs/raw?to=ben_b', Buffer.alloc(100), anna);
       const id2 = (await r2.json()).id;
       await api('DELETE', '/api/blobs/' + id2, null, anna);
       for (let i = 0; i < 20 && fs.existsSync(path.join(DIR, 'blobs', id2)); i++) await new Promise(r => setTimeout(r, 50));
-      assert.ok(!fs.existsSync(path.join(DIR, 'blobs', id2)));
+      await gone(path.join(DIR, 'blobs', id2));
     });
     await step('Große Datei: über 102 MB abgelehnt', async () => {
       const r = await fetch(BASE + '/api/blobs/raw?to=ben_b', {
@@ -131,7 +138,7 @@ async function step(name, fn) {
       const r = await api('POST', '/api/blobs', {data: DATA, to: ['ben_b']}, anna);
       await api('DELETE', '/api/me', {password: 'probe-pw-1234'}, anna);
       assert.equal((await api('GET', '/api/blobs/' + r.body.id, null, ben)).status, 404);
-      assert.ok(!fs.existsSync(path.join(DIR, 'blobs', r.body.id)));
+      await gone(path.join(DIR, 'blobs', r.body.id));
     });
 
     console.log(`\nAlles gut: ${ok} Prüfungen bestanden ✓`);

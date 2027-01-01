@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // © 2026 thalixcrypt
-import React, {useEffect, useState} from 'react';
-import {currentHomeBot, setHomeBot} from '../home/homeStore';
+import React, {useEffect, useRef, useState} from 'react';
+import {clearHomeOwner, currentHomeBot, expectHome, isExpectedHome, setHomeBot} from '../home/homeStore';
+import HomeJoinCards from '../components/HomeJoinCard';
+import HomeConnectCard, {useHomeConnectCard} from '../components/HomeConnectCard';
 import HomeInviteCard, {isHomeInvite} from '../components/HomeInviteCard';
 import {clock} from '../lib/time';
 import {Text, Pressable, StyleSheet} from 'react-native';
@@ -58,6 +60,26 @@ export default function ChatsScreen({navigation}: Props) {
     setFindLater(true);
   };
 
+  const [connectCard, hideConnect] = useHomeConnectCard();
+  // Familien-Link angenommen (31.12.): Lädt mich das Zuhause dieses Besitzers dann ein, ohne weitere Frage annehmen.
+  // Habe ich schon ein anderes Zuhause, bleibt es bei der Karte mit Nachfrage.
+  const taking = useRef('');
+  useEffect(() => {
+    const r = messenger.incoming.find(x => isHomeInvite(x) && isExpectedHome(x.from));
+    if (!r || currentHomeBot() || taking.current === r.id) {
+      return;
+    }
+    taking.current = r.id;
+    expectHome(r.from);
+    messenger.acceptRequest(r, 'open').then(ok => {
+      if (ok) {
+        clearHomeOwner();
+      } else {
+        taking.current = ''; // beim nächsten Abgleich erneut
+      }
+    });
+  }, [messenger, messenger.incoming]);
+
   // Freunde finden (0.72): Karte in der leeren Chatliste
   const invite = async () => {
     setFindNote('');
@@ -80,7 +102,7 @@ export default function ChatsScreen({navigation}: Props) {
           onPress: async () => {
             const r = await scanInviteCode();
             if (r && 'token' in r) {
-              navigation.navigate('Invite', {token: r.token});
+              navigation.navigate('Invite', {token: r.token, home: r.home});
             } else if (r) {
               setFindNote(r.error);
             }
@@ -124,6 +146,8 @@ export default function ChatsScreen({navigation}: Props) {
         <AuthLostCard onLoggedOut={() => navigation.reset({index: 0, routes: [{name: 'Onboarding'}]})} />
         <TermsChangedCard onRead={() => navigation.navigate('Legal', {kind: 'nutzung'})} />
         <NotifCard />
+        <HomeJoinCards />
+        {connectCard ? <HomeConnectCard onCode={() => navigation.navigate('HomePair', {})} onClose={hideConnect} /> : null}
         {findTop ? (
           <FindFriendsCard
             username={username}
@@ -137,7 +161,7 @@ export default function ChatsScreen({navigation}: Props) {
           />
         ) : null}
         <NinaWarnCards />
-        {notifCard ? null : <NinaInviteCard onYes={() => navigation.navigate('Nina')} />}
+        {notifCard || connectCard ? null : <NinaInviteCard onYes={() => navigation.navigate('Nina')} />}
         {messenger.sosActive ? (
           <Pressable
             style={({pressed}) => [styles.sosBar, pressed && styles.pressed]}

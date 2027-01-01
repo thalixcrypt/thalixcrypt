@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // © 2026 thalixcrypt
+import {forgetProve} from './homeProve';
 import {type MonSet, type MonView} from './haMon';
 import {updKey, type UpdSet, type UpdView} from './haUpd';
 import type {FlowView, ZbView} from './haSetup';
@@ -10,7 +11,10 @@ import {createMMKV} from 'react-native-mmkv';
 import type {HaNetDev, HaState, ScanResult} from './haModel';
 import type {HaRulesView, HomeAlarm, HomeNote, RuleKind, SndRes} from './haRules';
 import type {RcView} from './haRemote';
-import type {FamSet, FamView} from './haFamily';
+import type {FamRole, FamSet, FamView} from './haFamily';
+import {keepSecret, memberSecret, ownerSteps, type FamSecs, type MySecs} from './homeFamKey';
+import {randomLinkSecret} from './haPair';
+import {fromOwner, linksJoined, type HomeJoin, type HomeLinks} from './homeLinks';
 import type {SayReq, SayView} from './haSay';
 import {setAreaShown} from '../lib/uiPrefs';
 
@@ -48,6 +52,7 @@ type Home = {
   edit: EditView | null; editAt: number;
   // Updates (01.12.): Kennungen der offenen Updates (MMKV homeUpd) und die schon auf der Netzwerk-Seite gesehenen (homeUpdSeen)
   upd: string[]; updSeen: string[];
+  joins: HomeJoin[]; // über meinen Familien-Link gekommen, warten auf mein Ja (31.12., MMKV homeJoins)
   warnRead: string[]; // amtliche Warnungen, bei denen „Gelesen“ getippt wurde (06.12., MMKV homeWarnRead)
 };
 export type HomeErrKind = 'ha' | 'cmd' | 'deny';
@@ -93,6 +98,14 @@ const readList = (k: string): string[] => {
 export const updKeys = (st: HaState | null): string[] =>
   (st?.items ?? []).flatMap(i => (i.k === 'pihole' && i.upd ? [`ph:${(i.uv ?? []).join(',') || i.upd}`] : i.k === 'update' && i.st === 'on' ? [`fb:${i.v ?? ''}`] : []));
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+function readJson<T>(k: string, def: T): T {
+  try {
+    const v = JSON.parse(store.getString(k) ?? '');
+    return v && Array.isArray(v) === Array.isArray(def) ? (v as T) : def;
+  } catch {
+    return def;
+  }
+}
 // höchstens die letzten 50 Einträge behalten
 const keep50 = <T,>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).slice(-50));
 let home: Home = {
@@ -102,6 +115,7 @@ let home: Home = {
   notes: null, notesSeen: store.getNumber('homeNotesSeen') ?? 0,
   say: null, sayOut: null, err: null, snd: null, mon: null, monPending: null, updv: null, updOut: [], zb: null, zbAt: 0, flow: null, flowAt: 0, auto: null, autoAt: 0, edit: null, editAt: 0,
   upd: readList('homeUpd'), updSeen: readList('homeUpdSeen'), warnRead: readList('homeWarnRead'),
+  joins: readJson<HomeJoin[]>('homeJoins', []),
 };
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach(l => l());
@@ -146,16 +160,23 @@ export function setHomeBot(bot: string, welcome = false) {
   emit();
 }
 export const currentHomeBot = () => home.bot;
+export const currentHomeFam = () => home.fam;
 // 01.12. (Android-Test): nach Abmelden/Neu-Anmelden blieb das alte (gelöschte) Zuhause gemerkt → Seite zeigte nur
 // „antwortet nicht“, „Verbinden“ war nicht mehr erreichbar. Vergessen beim Abmelden und wenn es kein Kontakt mehr ist.
 export const homeBotAge = () => Date.now() - (store.getNumber('homeBotAt') ?? 0);
 export function forgetHomeBot() {
+  forgetProve();
   store.remove('homeBot');
   store.remove('homeBotAt');
   store.remove('homeExpect');
   store.remove('homeUpd');
   store.remove('homeUpdSeen');
-  home = {...home, bot: null, st: null, got: 0, offer: null, fam: null, famPending: [], rules: null, rc: null, net: null, say: null, err: null, mon: null, monPending: null, updv: null, updOut: [], zb: null, zbAt: 0, flow: null, flowAt: 0, auto: null, autoAt: 0, edit: null, editAt: 0, notes: null, upd: [], updSeen: []};
+  store.remove('homeLinks');
+  store.remove('homeJoins');
+  store.remove('homeOwner');
+  store.remove('homeFamSecs');
+  store.remove('homeMySecs');
+  home = {...home, joins: [], bot: null, st: null, got: 0, offer: null, fam: null, famPending: [], rules: null, rc: null, net: null, say: null, err: null, mon: null, monPending: null, updv: null, updOut: [], zb: null, zbAt: 0, flow: null, flowAt: 0, auto: null, autoAt: 0, edit: null, editAt: 0, notes: null, upd: [], updSeen: []};
   emit();
 }
 // Einladung eines Zuhauses angenommen (Kontaktanfrage von <name>_zuhause): sein erster Stand macht es zu meinem Zuhause
@@ -163,10 +184,10 @@ export function expectHome(bot: string) {
   store.set('homeExpect', bot.toLowerCase());
 }
 // Familie (18.11.): Liste nur vom gewählten Bot. Erledigte wartende Änderungen fallen weg.
-const famDone = (f: FamView, op: FamSet) => (op.del ? !f.list.some(m => m.u === op.u) : f.list.some(m => m.u === op.u && m.r === op.r && m.st !== 'no'));
+const famDone = (f: FamView, op: FamSet) => (op.del ? !f.list.some(m => m.u === op.u) : f.list.some(m => m.u === op.u && m.r === op.r && m.st !== 'no' && !(op.free && m.lim)));
 export function setHomeFam(from: string, f: FamView) {
-  if (from !== home.bot) {
-    return;
+  if (from !== home.bot || (home.fam && f.v < home.fam.v)) {
+    return; // ältere Liste kam verspätet an
   }
   home = {...home, fam: f, famPending: home.famPending.filter(op => !famDone(f, op))};
   emit();
@@ -177,6 +198,79 @@ export function famChange(op: FamSet) {
   emit();
 }
 export const famPending = () => home.famPending;
+// ---- Schlüssel der Familie (31.12.), Logik in homeFamKey.ts
+const famSecs = () => readJson<FamSecs>('homeFamSecs', {});
+export const famSecret = randomLinkSecret;
+export function noteFamSecret(u: string, s: string, link?: boolean) {
+  store.set('homeFamSecs', JSON.stringify({...famSecs(), [u]: {s, at: Date.now(), ...(link ? {link: true} : {})}}));
+}
+// Einladung (neu oder erneut): immer mit eigenem Geheimnis, sonst hätte die Person ohne Prüfung volle Rechte
+export function famInvite(u: string, r: FamRole, linkSecret?: string): FamSet {
+  const s = linkSecret ?? (home.fam?.sk ? famSecret() : undefined);
+  if (s) {
+    noteFamSecret(u, s, !!linkSecret);
+  }
+  return {u, r, ...(s ? {s} : {})};
+}
+// Besitzer, nach jeder Familienliste: was muss (noch einmal) an Zuhause bzw. Mitglied?
+export function famKeySteps(isContact: (u: string) => boolean) {
+  if (!home.fam) {
+    return null;
+  }
+  const r = ownerSteps(home.fam, famSecs(), isContact, u => home.famPending.some(p => p.u === u), famSecret, Date.now());
+  store.set('homeFamSecs', JSON.stringify(r.secs));
+  return r;
+}
+export function famNotTold(u: string) {
+  const l = famSecs();
+  if (l[u]) {
+    store.set('homeFamSecs', JSON.stringify({...l, [u]: {...l[u], told: 0}})); // ging nicht raus → beim nächsten Mal wieder
+  }
+}
+// Mitglied: Geheimnis vom Besitzer (Link oder Chat) aufheben, bis mein Schlüssel beim Zuhause geprüft ist
+export function noteMySecret(owner: string, s: string, link: boolean) {
+  store.set('homeMySecs', JSON.stringify(keepSecret(readJson<MySecs>('homeMySecs', {}), owner, s, link, Date.now())));
+}
+export function mySecret(me: string) {
+  const l = readJson<MySecs>('homeMySecs', {});
+  const o = home.fam?.owner ?? '';
+  if (l[o] && home.fam?.list.find(m => m.u === me.toLowerCase())?.chk) {
+    delete l[o];
+    store.set('homeMySecs', JSON.stringify(l)); // geprüft → vergessen
+  }
+  return memberSecret(home.fam, me, l, home.bot ?? '');
+}
+// ---- Familie mit einem Link (31.12.), Logik in homeLinks.ts
+export function noteHomeLink(id: string, r: FamRole, s?: string) {
+  store.set('homeLinks', JSON.stringify({...readJson<HomeLinks>('homeLinks', {}), [id]: {r, at: Date.now(), ...(s ? {s} : {})}}));
+}
+// bei jedem Abgleich der Kontakte: Ist jemand über einen meiner Familien-Links gekommen?
+export function checkHomeLinks(contacts: {username: string; viaInvite?: string}[], known: (u: string) => boolean) {
+  const links = readJson<HomeLinks>('homeLinks', {});
+  if (!Object.keys(links).length && !home.joins.length) {
+    return;
+  }
+  const r = linksJoined(links, home.joins, contacts, known, Date.now());
+  if (r) {
+    store.set('homeLinks', JSON.stringify(r.links));
+    setJoins(r.joins);
+  }
+}
+function setJoins(joins: HomeJoin[]) {
+  store.set('homeJoins', JSON.stringify(joins));
+  home = {...home, joins};
+  emit();
+}
+export const dropJoin = (u: string) => setJoins(home.joins.filter(j => j.u !== u));
+// Eingeladener: über den Link von owner gekommen → die Kontaktanfrage seines Zuhauses wird ohne weitere Frage angenommen
+export const noteHomeOwner = (owner: string) => store.set('homeOwner', JSON.stringify({o: owner, at: Date.now()}));
+const homeOwner = () => {
+  const o = readJson<{o?: string; at?: number}>('homeOwner', {});
+  return o.o && o.at ? {o: o.o, at: o.at} : null;
+};
+export const waitsForHome = () => !!homeOwner() && Date.now() - (homeOwner()?.at ?? 0) < 7 * 86400e3;
+export const isExpectedHome = (bot: string) => fromOwner(bot, homeOwner(), Date.now());
+export const clearHomeOwner = () => store.remove('homeOwner');
 // Ich wurde aus dem Zuhause entfernt → vergessen, Hinweis zeigen
 export function homeGone(from: string) {
   if (!home.bot || from.toLowerCase() !== home.bot.toLowerCase()) {

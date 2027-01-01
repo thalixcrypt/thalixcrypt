@@ -41,6 +41,7 @@ import BackupScreen from '../notes/ui/BackupScreen';
 import LegalScreen from '../screens/LegalScreen';
 import FeedbackScreen from '../screens/FeedbackScreen';
 import LicensesScreen from '../screens/LicensesScreen';
+import EmergencyScreen from '../screens/EmergencyScreen';
 import SosSetupScreen from '../screens/SosSetupScreen';
 import NinaScreen from '../screens/NinaScreen';
 import ChangePasswordScreen from '../screens/ChangePasswordScreen';
@@ -53,8 +54,11 @@ import ContactsScreen from '../screens/ContactsScreen';
 import AvatarCropScreen from '../screens/AvatarCropScreen';
 import CallsScreen from '../screens/CallsScreen';
 import HomePairScreen from '../screens/HomePairScreen';
+import HomeCheckScreen from '../screens/HomeCheckScreen';
+import {pairLinkSecret} from '../home/homeProve';
+import HomeLinkScreen from '../screens/HomeLinkScreen';
 import HomeFamilyScreen from '../screens/HomeFamilyScreen';
-import {parseInvite} from '../messaging/transport';
+import {inviteSecret, isHomeLink, parseInvite} from '../messaging/transport';
 import {parseCheckLink} from '../messaging/useMessenger';
 import {onPushOpened} from '../lib/push';
 import {AppStateProvider, useAppState} from '../state/AppState';
@@ -96,7 +100,7 @@ function AppNavigator() {
   useEffect(() => onLangChange(setLangState), []);
   useEffect(() => applyCoverAll(coverAll()), []); // gespeicherten Schalter ans Handy geben (0.132)
   const {loaded, sessionToken, messenger} = useAppState();
-  const pendingInvite = useRef<string | null>(null);
+  const pendingInvite = useRef<{token: string; home?: boolean; s?: string} | null>(null);
 
   // Benachrichtigung angetippt (0.17): sobald die neuen Nachrichten da sind, in den Chat mit der
   // neuesten ungelesenen springen. Geheimer Chat → erst PIN. Kontaktanfrage → Anfragen-Seite.
@@ -148,7 +152,7 @@ function AppNavigator() {
           go(0);
           return;
         }
-        if (kind === 'wx' || kind === 'kat') {
+        if (kind === 'wx' || kind === 'kat' || kind === 'joined') { // joined (31.12.): Familien-Link geöffnet, die Nachfrage steht oben auf Zuhause
           // Wetter-/Katastrophenwarnung (06.12.): direkt auf die Zuhause-Seite, dort steht die Karte
           const go = (n: number) => {
             if (navRef.isReady()) {
@@ -220,20 +224,20 @@ function AppNavigator() {
 
   // Einladungslink geöffnet (cipher://einladung/…) → Einladung anzeigen.
   // Wer noch kein Konto hat, sieht sie direkt nach der Einführung.
-  const openInvite = (token: string) => {
+  const openInvite = (token: string, home?: boolean, s?: string) => {
     if (navRef.isReady() && sessionToken) {
-      navRef.navigate('Invite', {token});
+      navRef.navigate('Invite', {token, home, s});
     } else {
-      pendingInvite.current = token;
+      pendingInvite.current = {token, home, s};
     }
   };
   // Zuhause verbinden (18.11.): thalixcrypt://zuhause/<code> oder https://thalixcrypt.de/z/<code> (Mitteilung in Home Assistant)
-  const pendingPair = useRef<string | null>(null);
-  const openPair = (code: string) => {
+  const pendingPair = useRef<{code: string; s?: string} | null>(null);
+  const openPair = (code: string, s?: string) => {
     if (navRef.isReady() && sessionToken) {
-      navRef.navigate('HomePair', {code});
+      navRef.navigate('HomePair', {code, s});
     } else {
-      pendingPair.current = code;
+      pendingPair.current = {code, s};
       setPairWaiting(true);
     }
   };
@@ -242,7 +246,7 @@ function AppNavigator() {
       const c = pendingPair.current;
       pendingPair.current = null;
       setPairWaiting(false);
-      setTimeout(() => navRef.navigate('HomePair', {code: c}), 600);
+      setTimeout(() => navRef.navigate('HomePair', c), 600);
     }
   }, [sessionToken]);
   const pairCode = (url: string) => (/^(?:thalixcrypt:\/\/zuhause\/|https:\/\/thalixcrypt\.(?:de|com)\/z\/)([A-Za-z2-9]{6})\b/.exec(url) || [])[1]?.toUpperCase() ?? null;
@@ -289,9 +293,9 @@ function AppNavigator() {
         const t = url && parseInvite(url);
         const pc = url && pairCode(url);
         if (pc) {
-          openPair(pc);
+          openPair(pc, pairLinkSecret(url));
         } else if (t) {
-          openInvite(t);
+          openInvite(t, isHomeLink(url), inviteSecret(url));
         } else if (url && parseCheckLink(url)) {
           pendingCheck.current = url;
           runCheckRef.current();
@@ -306,9 +310,9 @@ function AppNavigator() {
       const t = parseInvite(url);
       const pc = pairCode(url);
       if (pc) {
-        openPair(pc);
+        openPair(pc, pairLinkSecret(url));
       } else if (t) {
-        openInvite(t);
+        openInvite(t, isHomeLink(url), inviteSecret(url));
       } else if (parseCheckLink(url)) {
         pendingCheck.current = url;
         runCheckRef.current();
@@ -321,7 +325,7 @@ function AppNavigator() {
     if (sessionToken && pendingInvite.current && navRef.isReady()) {
       const t = pendingInvite.current;
       pendingInvite.current = null;
-      setTimeout(() => navRef.navigate('Invite', {token: t}), 600);
+      setTimeout(() => navRef.navigate('Invite', t), 600);
     }
   }, [sessionToken]);
 
@@ -331,17 +335,25 @@ function AppNavigator() {
     if (!sessionToken) {
       return;
     }
-    const check = () =>
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const check = (left = 20) =>
       getShare().then(s => {
-        if (s && s.id !== shownShare.current && navRef.isReady()) {
+        if (!s || s.id === shownShare.current) {
+          return;
+        }
+        if (navRef.isReady()) {
           shownShare.current = s.id;
           navRef.navigate('Share', {share: s});
+        } else if (left > 0) {
+          clearTimeout(retry);
+          retry = setTimeout(() => check(left - 1), 500); // langsames Handy: Seiten noch nicht bereit (29.12.)
         }
       });
-    const first = setTimeout(check, 800);
-    const sub = RNAppState.addEventListener('change', st => st === 'active' && setTimeout(check, 300));
+    const first = setTimeout(() => check(), 800);
+    const sub = RNAppState.addEventListener('change', st => st === 'active' && setTimeout(() => check(), 300));
     return () => {
       clearTimeout(first);
+      clearTimeout(retry);
       sub.remove();
     };
   }, [sessionToken]);
@@ -396,7 +408,7 @@ function AppNavigator() {
           if (sessionToken && pendingInvite.current) {
             const t = pendingInvite.current;
             pendingInvite.current = null;
-            navRef.navigate('Invite', {token: t});
+            navRef.navigate('Invite', t);
           }
         }}
         theme={{
@@ -447,6 +459,8 @@ function AppNavigator() {
           <Stack.Screen name="Notes" component={NotesScreen} options={tabSwitch} />
           <Stack.Screen name="Home" component={HomeScreen} options={tabSwitch} />
           <Stack.Screen name="HomePair" component={HomePairScreen} options={linkOpened} />
+          <Stack.Screen name="HomeCheck" component={HomeCheckScreen} />
+          <Stack.Screen name="HomeLink" component={HomeLinkScreen} />
           <Stack.Screen name="HomeFamily" component={HomeFamilyScreen} />
           <Stack.Screen name="NoteEdit" component={NoteEditScreen} />
           <Stack.Screen name="VaultLock" component={VaultLockScreen} options={tabSwitch} />
@@ -456,6 +470,7 @@ function AppNavigator() {
           <Stack.Screen name="Legal" component={LegalScreen} />
           <Stack.Screen name="Feedback" component={FeedbackScreen} />
           <Stack.Screen name="Licenses" component={LicensesScreen} />
+          <Stack.Screen name="Emergency" component={EmergencyScreen} />
           <Stack.Screen name="SosSetup" component={SosSetupScreen} />
           <Stack.Screen name="Nina" component={NinaScreen} />
           <Stack.Screen name="ChangePassword" component={ChangePasswordScreen} />

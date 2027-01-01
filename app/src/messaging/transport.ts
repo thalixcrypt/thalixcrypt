@@ -31,7 +31,7 @@ export interface Transport {
   acceptRequest(id: string): Promise<Result<{status: 'connected'; username: string}>>;
   declineRequest(id: string, block: boolean): Promise<Result<{ok: boolean}>>;
   deleteContact(name: string): Promise<Result<{ok: boolean}>>;
-  createInvite(): Promise<Result<{token: string; id: string; expires: number}>>;
+  createInvite(home?: boolean): Promise<Result<{token: string; id: string; expires: number}>>;
   inviteInfo(token: string): Promise<Result<{from: string; own: boolean; alreadyContacts: boolean}>>;
   acceptInvite(token: string): Promise<Result<{status: 'connected'; username: string}>>;
   // push = Empfänger per Weckruf benachrichtigen (nur echte Nachrichten, nicht Lesebestätigungen)
@@ -62,7 +62,7 @@ export function httpTransport(token: string): Transport {
     acceptRequest: id => post(`/api/requests/${enc(id)}/accept`),
     declineRequest: (id, block) => post(`/api/requests/${enc(id)}/decline`, {block}),
     deleteContact: name => call(`/api/contacts/${enc(name)}`, {method: 'DELETE'}, token),
-    createInvite: () => post('/api/invites'),
+    createInvite: home => post('/api/invites', home ? {home: true} : {}), // home (31.12.): Familien-Link, 24 Std.
     inviteInfo: t => call(`/api/invites/${enc(t)}`, {}, token),
     acceptInvite: t => post(`/api/invites/${enc(t)}/accept`),
     send: (to, id, payload, push) => post('/api/messages', {to, id, payload, ...(push ? {push: push === 'call' || push === 'sos' || push === 'alarm' || push === 'wx' || push === 'kat' || push === 'trap' ? push : true} : {})}),
@@ -88,6 +88,12 @@ export function inviteUrl(token: string) {
 }
 
 // Erkennt Einladungen in eingefügtem Text: ".../i/TOKEN" oder "thalixcrypt://einladung/TOKEN" (alt: orbicrypt://, cipher://)
+// Familien-Link ins Zuhause (31.12.): gleicher Einladungslink mit ?z=1 – ältere Apps sehen eine normale Einladung
+export const isHomeLink = (text: string) => /einladung\/[A-Za-z0-9_-]+\?z=1|\/i\/[A-Za-z0-9_-]+\?z=1/.test(text);
+
+// Geheimnis im Familien-Link (31.12.): steht hinter „#“, der Server bekommt es nicht zu sehen
+export const inviteSecret = (text: string) => /\?z=1#([0-9a-f]{32})$/.exec(text.trim())?.[1];
+
 export function parseInvite(text: string): string | null {
   const m = /(?:\/i\/|(?:cipher|orbicrypt|thalixcrypt):\/\/einladung\/)([A-Za-z0-9_-]{16,40})/.exec(text.trim());
   return m ? m[1] : null;

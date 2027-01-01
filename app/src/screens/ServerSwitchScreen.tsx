@@ -145,6 +145,11 @@ export default function ServerSwitchScreen({ navigation, route }: Props) {
                     'Dein eigener Server läuft bei dir zu Hause in Home Assistant (Add-on „thalixcrypt Server“). Deine Nachrichten gehen dann nicht mehr über thalixcrypt.de.',
                   )}
             </Text>
+            {!own ? (
+              <Text style={styles.onlyHa}>
+                {t('Du willst nur dein Home Assistant verbinden? Dafür brauchst du das nicht – bleib bei thalixcrypt.de.')}
+              </Text>
+            ) : null}
             <Box
               tone="lose"
               title={t('DAS GEHT VERLOREN')}
@@ -288,6 +293,7 @@ export default function ServerSwitchScreen({ navigation, route }: Props) {
 }
 
 const styles = StyleSheet.create({
+  onlyHa: { color: colors.warning, fontSize: 15, lineHeight: 21, fontWeight: '700', marginBottom: 14 },
   container: { flex: 1, backgroundColor: colors.background },
   top: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
   back: {

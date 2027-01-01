@@ -12,6 +12,9 @@ import {useAppState} from '../state/AppState';
 import {call} from '../state/serverApi';
 import {notePaired, setHomeBot, useHome} from '../home/homeStore';
 import {HouseIcon} from '../components/icons';
+import {forgetProve, requireCheck, startProve, useProve} from '../home/homeProve';
+import {openSupport} from '../lib/support';
+import {askConfirm} from '../components/ConfirmSheet';
 import type {HaItem, ScanItem} from '../home/haModel';
 import {helpText} from './HomeScreen';
 import {homeSetupUrl, openHelp} from '../lib/help';
@@ -29,7 +32,11 @@ export default function HomePairScreen({navigation, route}: Props) {
   const insets = useSafeAreaInsets();
   const {username, sessionToken, openChats, messenger} = useAppState();
   const {bot, st, scan, scanAt} = useHome();
-  const [code, setCode] = useState(clean(route.params?.code ?? ''));
+  // 31.12.: das Feld zeigt genau das Getippte – automatisch gesetzte Bindestriche verschoben beim schnellen Tippen die Schreibmarke
+  const [raw, setRaw] = useState(clean(route.params?.code ?? ''));
+  const code = clean(raw).slice(0, 10);
+  const prove = useProve();
+  const [asked, setAsked] = useState<'l' | 'c' | null>(null); // wird der Schlüssel geprüft (Link bzw. die letzten 4 Zeichen)? null = älteres Add-on
   const [phase, setPhase] = useState<'ask' | 'busy' | 'done' | 'error'>('ask');
   const [err, setErr] = useState('');
   const [name, setName] = useState('');
@@ -41,8 +48,10 @@ export default function HomePairScreen({navigation, route}: Props) {
   // Prüfung 25.12.: ein schon verbundenes Zuhause wird nicht stillschweigend ersetzt – erst Hinweis, zweiter Tipp verbindet
   const [replace, setReplace] = useState(false);
 
+  // 31.12. (Entwurf docs/entwuerfe/zuhause-schluessel.png): der Server kennt nur die ersten 6 Zeichen, die letzten 4 prüfen den Schlüssel
+  const complete = code.length === 6 || code.length === 10;
   const connect = async () => {
-    if (code.length !== 6 || !sessionToken) {
+    if (!complete || !sessionToken) {
       return;
     }
     if (bot && !replace) {
@@ -51,7 +60,7 @@ export default function HomePairScreen({navigation, route}: Props) {
     }
     setPhase('busy');
     setErr('');
-    const r = await call<{name: string}>('/api/pair/claim', {method: 'POST', body: JSON.stringify({code, lang})}, sessionToken);
+    const r = await call<{name: string}>('/api/pair/claim', {method: 'POST', body: JSON.stringify({code: code.slice(0, 6), lang})}, sessionToken);
     if (!r.ok) {
       setPhase('error');
       setErr(
@@ -68,12 +77,27 @@ export default function HomePairScreen({navigation, route}: Props) {
     setName(r.data.name);
     notePaired(r.data.name);
     setHomeBot(r.data.name);
+    forgetProve();
+    const how = route.params?.s ? 'l' : code.length === 10 ? 'c' : null;
+    setAsked(how);
+    if (how) {
+      startProve(r.data.name, how, how === 'l' ? (route.params?.s as string) : code.slice(6));
+    } else {
+      // Prüfung 0.160: ohne Geheimnis (nur 6 Zeichen, Link ohne „#…“) nie still „verbunden“ melden – der Server könnte es
+      // weggelassen haben. Dann zeigt Home Assistant einen eigenen Prüf-Code.
+      requireCheck(r.data.name);
+      navigation.replace('HomeCheck', {pair: true});
+      return;
+    }
     started.current = Date.now();
   };
 
   // Fortschritt: Kontakt da (Add-on hat sein Konto angelegt), Stand da (Schlüssel getauscht, Geräte geladen)
   const contact = !!name && openChats.some(c => c.partner?.toLowerCase() === name);
-  const loaded = !!name && bot?.toLowerCase() === name && !!st;
+  const mine = !!asked && prove?.bot === name && prove.k === asked ? prove.st : null;
+  const proved = mine === 'ok';
+  const failed = mine === 'bad' || mine === 'many';
+  const loaded = !!name && bot?.toLowerCase() === name && !!st && (!asked || proved);
   useEffect(() => {
     if (phase === 'busy' && loaded) {
       setPhase('done');
@@ -120,7 +144,7 @@ export default function HomePairScreen({navigation, route}: Props) {
       <ThemeBg />
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.orb}>
-          {phase === 'done' ? <Text style={styles.check}>✓</Text> : <HouseIcon size={44} color={colors.onNeon} />}
+          {phase === 'done' ? <Text style={styles.check}>✓</Text> : failed ? <Text style={styles.check}>!</Text> : <HouseIcon size={44} color={colors.onNeon} />}
         </View>
         {phase === 'ask' || phase === 'error' ? (
           <>
@@ -133,16 +157,17 @@ export default function HomePairScreen({navigation, route}: Props) {
                 <Text style={styles.label}>{t('Code aus Home Assistant')}</Text>
                 <TextInput
                   style={styles.input}
-                  value={code.length > 3 ? code.slice(0, 3) + '-' + code.slice(3) : code}
-                  onChangeText={v => setCode(clean(v).slice(0, 6))}
-                  placeholder="K7F-29Q"
+                  value={raw}
+                  onChangeText={setRaw}
+                  placeholder="K7F-29Q-M4XT"
                   placeholderTextColor={colors.textMuted}
                   autoCapitalize="characters"
                   autoCorrect={false}
-                  maxLength={7}
+                  maxLength={24} // Einfügen mit Leerzeichen/Sternchen aus der Mitteilung: 7 schnitt den Code ab (31.12.), gekürzt wird oben
                   returnKeyType="go"
                   onSubmitEditing={connect}
                 />
+                {code.length >= 6 && code.length < 10 ? <Text style={styles.codeHint}>{t('In Home Assistant stehen 10 Zeichen? Dann bitte alle eingeben, die letzten 4 prüfen den Schlüssel.')}</Text> : null}
               </>
             ) : null}
             <View style={styles.box}>
@@ -157,12 +182,26 @@ export default function HomePairScreen({navigation, route}: Props) {
             ) : null}
             {err ? <Text style={styles.err}>{err}</Text> : null}
           </>
+        ) : phase === 'busy' && failed ? (
+          <>
+            <Text style={styles.title}>{t('Nicht verbunden')}</Text>
+            <View style={styles.bad}>
+              <Text style={styles.badHead}>{t('Der Schlüssel passt nicht')}</Text>
+              <Text style={styles.badText}>
+                {asked === 'c'
+                  ? t('Vielleicht hast du dich bei den letzten 4 Zeichen vertippt. Klappt es mit einem neuen Code wieder nicht, sitzt vielleicht jemand dazwischen. Dann stoppe das Add-on in Home Assistant und schreib uns.')
+                  : t('Das ist nicht dein Home Assistant, oder jemand sitzt dazwischen. Hast du den Link gerade selbst in Home Assistant angetippt? Dann stoppe dort das Add-on und schreib uns.')}
+              </Text>
+            </View>
+            <Text style={styles.intro}>{t('Prüfe es noch einmal mit einem neuen Code aus Home Assistant.')}</Text>
+          </>
         ) : phase === 'busy' ? (
           <>
             <Text style={styles.title}>{t('Verbinde …')}</Text>
             <ActivityIndicator color={colors.neonGreen} style={{marginVertical: 14}} />
             <Row ok={!!name} text={t('Zuhause gefunden')} />
             <Row ok={contact} text={t('Schlüssel ausgetauscht (Ende-zu-Ende)')} />
+            {asked ? <Row ok={proved} text={proved ? t('Schlüssel geprüft') : t('Schlüssel wird geprüft …')} sub={proved ? t('Es ist wirklich dein Home Assistant. Niemand sitzt dazwischen.') : undefined} /> : null}
             <Row ok={loaded} text={t('Geräte werden geladen …')} />
             {slow ? <Text style={styles.err}>{t('Dein Zuhause meldet sich noch nicht. Läuft das thalixcrypt-Add-on in Home Assistant? Du kannst hier warten oder später unter Zuhause nachsehen.')}</Text> : null}
           </>
@@ -219,7 +258,7 @@ export default function HomePairScreen({navigation, route}: Props) {
       </ScrollView>
       {phase === 'ask' || phase === 'error' ? (
         <>
-          <Pressable onPress={connect} disabled={code.length !== 6} style={({pressed}) => [styles.btn, code.length !== 6 && {opacity: 0.4}, pressed && {opacity: 0.85}]}>
+          <Pressable onPress={connect} disabled={!complete} style={({pressed}) => [styles.btn, !complete && {opacity: 0.4}, pressed && {opacity: 0.85}]}>
             <Text style={styles.btnText}>{replace && bot ? t('Trotzdem verbinden') : t('Verbinden')}</Text>
           </Pressable>
           <Pressable onPress={() => navigation.goBack()} style={({pressed}) => [styles.btn2, pressed && {opacity: 0.7}]}>
@@ -231,6 +270,15 @@ export default function HomePairScreen({navigation, route}: Props) {
               <Text style={styles.link} onPress={() => Linking.openURL(homeSetupUrl(true))}>{t('Zur Anleitung')}</Text>
             </Text>
           )}
+        </>
+      ) : phase === 'busy' && failed ? (
+        <>
+          <Pressable onPress={() => navigation.replace('HomeCheck')} style={({pressed}) => [styles.btn, pressed && {opacity: 0.85}]}>
+            <Text style={styles.btnText}>{t('Nochmal prüfen')}</Text>
+          </Pressable>
+          <Pressable onPress={() => openSupport(messenger, openChats, navigation as never, text => askConfirm({title: text, actions: [{label: t('OK')}]}))} style={({pressed}) => [styles.btn2, pressed && {opacity: 0.7}]}>
+            <Text style={styles.btn2Text}>{t('Support schreiben')}</Text>
+          </Pressable>
         </>
       ) : (
         <Pressable onPress={finish} style={({pressed}) => [phase === 'done' && !scanning ? styles.btn : styles.btn2, pressed && {opacity: 0.85}]}>
@@ -336,11 +384,14 @@ function ScanGroups({items, onAdd}: {items: ScanItem[]; onAdd: (key: string) => 
   );
 }
 
-function Row({ok, text}: {ok: boolean; text: string}) {
+function Row({ok, text, sub}: {ok: boolean; text: string; sub?: string}) {
   return (
     <View style={styles.row}>
       <Text style={[styles.rowMark, {color: ok ? colors.neonGreen : colors.textMuted}]}>{ok ? '✓' : '○'}</Text>
-      <Text style={[styles.rowText, !ok && {color: colors.textSecondary}]}>{text}</Text>
+      <View style={styles.rowBody}>
+        <Text style={[styles.rowText, !ok && {color: colors.textSecondary}]}>{text}</Text>
+        {sub ? <Text style={styles.liSub}>{sub}</Text> : null}
+      </View>
     </View>
   );
 }
@@ -363,7 +414,12 @@ const styles = StyleSheet.create({
   err: {color: colors.warning, fontSize: 13.5, lineHeight: 19, marginTop: 14, textAlign: 'center'},
   row: {flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6},
   rowMark: {fontSize: 17, fontWeight: '900', width: 20, textAlign: 'center'},
-  rowText: {color: colors.textPrimary, fontSize: 15, flex: 1},
+  rowBody: {flex: 1},
+  rowText: {color: colors.textPrimary, fontSize: 15},
+  codeHint: {color: colors.textSecondary, fontSize: 12.5, lineHeight: 17, textAlign: 'center', marginTop: -8, marginBottom: 14},
+  bad: {borderWidth: 1.5, borderColor: '#FF453A', backgroundColor: 'rgba(255,69,58,0.14)', borderRadius: 16, padding: 16, marginTop: 16},
+  badHead: {color: colors.textPrimary, fontSize: 16.5, fontWeight: '800', marginBottom: 5},
+  badText: {color: colors.textPrimary, fontSize: 14, lineHeight: 20},
   btn: {height: 54, borderRadius: 18, backgroundColor: colors.neonGreen, alignItems: 'center', justifyContent: 'center'},
   btnText: {color: colors.onNeon, fontSize: 16, fontWeight: '800'},
   btn2: {height: 48, borderRadius: 16, borderWidth: 1.5, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', marginTop: 10},

@@ -182,7 +182,7 @@ export function makeSessions(deps: SessionDeps) {
     }
   }
 
-  async function createWith(peer: string, st: PeerState): Promise<string | null> {
+  async function createWith(peer: string, st: PeerState, notice = false): Promise<string | null> {
     const kpB64 = await deps.fetchKeyPackage(peer);
     if (!kpB64) {
       return null;
@@ -198,7 +198,7 @@ export function makeSessions(deps: SessionDeps) {
       throw new Error('Schlüssel-Paket gehört jemand anderem');
     }
     const changed = notePeerKey(st, theirs.leafNode.signaturePublicKey);
-    if (st.held) {
+    if (st.held && !notice) {
       await save(peer, st); // Warnung merken, aber mit dem neuen Schlüssel noch nichts anfangen
       if (changed) {
         deps.onTrustChange?.(key(peer));
@@ -226,16 +226,17 @@ export function makeSessions(deps: SessionDeps) {
 
   // Klartext-Umschlag (p0:…) verschlüsseln. before = vorher zu sendende Umschläge (Willkommen).
   // e2e=false heißt: der andere hat (noch) keine Schlüssel → Testphase, unverschlüsselt.
-  function seal(peer: string, plain: string): Promise<Sealed> {
+  // notice = fester Hinweis ohne Vertrauliches („dein Schlüssel hat sich geändert“, Zuhause-Add-on) – darf trotz Sperre raus.
+  function seal(peer: string, plain: string, notice = false): Promise<Sealed> {
     return withLock(peer, async () => {
       const st = await load(peer);
-      if (st.held) {
+      if (st.held && !notice) {
         throw new KeyChangedError();
       }
       const before: string[] = [];
       let gid = preferred(st);
       if (!gid) {
-        const w = await createWith(peer, st);
+        const w = await createWith(peer, st, notice);
         if (!w) {
           // 0.131 (Sicherheitsprüfung 16.11.): nie mehr Klartext – auch nicht an Kontakte ohne Schlüssel. Sonst könnte ein
           // manipulierter Server die Schlüssel-Pakete zurückhalten und so unverschlüsselte Nachrichten erzwingen.
@@ -368,7 +369,9 @@ export function makeSessions(deps: SessionDeps) {
     return {e2e: !!st.e2e || !!preferred(st), verified: !!st.pin && st.verified === st.pin, changed: !!st.changed, held: !!st.held};
   }
   // Verifiziert (Prüf-Link / Sicherheitsnummer) oder aufheben. Nur möglich, wenn ein Schlüssel bekannt ist.
-  function setVerified(peer: string, on: boolean): Promise<boolean> {
+  // expect (Prüfung 0.160): genau der Schlüssel, der gerade geprüft wurde. Gilt inzwischen ein anderer (Server hat während der
+  // Prüfung getauscht), wird nichts bestätigt – sonst bekäme der untergeschobene Schlüssel den Haken.
+  function setVerified(peer: string, on: boolean, expect?: Uint8Array): Promise<boolean> {
     return withLock(peer, async () => {
       const st = await load(peer);
       if (!st.pin && on) {
@@ -379,7 +382,7 @@ export function makeSessions(deps: SessionDeps) {
           st.pin = toHex(fp.theirs);
         }
       }
-      if (!st.pin) {
+      if (!st.pin || (on && expect && st.pin !== toHex(expect))) {
         return false;
       }
       st.verified = on ? st.pin : undefined;

@@ -3,7 +3,7 @@
 name: thalixcrypt Server
 version: "1.0.4"
 slug: thalixcrypt_server
-description: Dein eigener thalixcrypt-Server – Nachrichten und Zuhause laufen über dein Home Assistant statt über thalixcrypt.de (unabhängiges Projekt, kein offizielles Home-Assistant-Produkt)
+description: Nur für Profis, für die App nicht nötig – dein eigener thalixcrypt-Server. Nachrichten und Zuhause laufen über dein Home Assistant statt über thalixcrypt.de (unabhängiges Projekt, kein offizielles Home-Assistant-Produkt)
 url: https://thalixcrypt.de/home#selbst
 arch:
   - aarch64

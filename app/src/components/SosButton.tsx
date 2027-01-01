@@ -11,6 +11,7 @@ import type {RootStackParamList} from '../navigation/types';
 import {useAppState} from '../state/AppState';
 import {currentFix, mapLink, accText, type Fix} from '../lib/location';
 import {t} from '../lib/i18n';
+import {emNumbers} from '../lib/emergency';
 import {firstTip} from './FirstTip';
 
 // SOS-Notruf (26.10., User, Entwurf docs/entwuerfe/sos.png): 2 s festhalten → 5 s Countdown mit großem „Abbrechen“ →
@@ -178,8 +179,8 @@ function SosCountdown({visible, names, onClose}: {visible: boolean; names: strin
             <Text style={styles.cancelText}>{t('Abbrechen')}</Text>
           </Pressable>
         ) : null}
-        <Pressable style={({pressed}) => [styles.call, pressed && styles.pressed]} onPress={() => Linking.openURL('tel:112')} accessibilityRole="button">
-          <Text style={styles.callText}>{t('📞 112 anrufen')}</Text>
+        <Pressable style={({pressed}) => [styles.call, pressed && styles.pressed]} onPress={() => Linking.openURL('tel:' + emNumbers().call)} accessibilityRole="button">
+          <Text style={styles.callText}>{t('📞 {nr} anrufen', {nr: emNumbers().call})}</Text>
         </Pressable>
         <Text style={styles.note}>{t('SOS benachrichtigt nur deine Notfall-Kontakte – nicht Polizei oder Rettungsdienst.')}</Text>
       </View>

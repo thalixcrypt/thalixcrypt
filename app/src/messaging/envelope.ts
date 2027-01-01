@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // © 2026 thalixcrypt
 import type {SosInfo} from '../data/mockData';
+import {validPairMsg, type PairMsg} from '../home/haPair';
 import {validDev, validKey, validRcView, type RcDev, type RcView} from '../home/haRemote';
 // Inhalt eines "Umschlags" (das, was der Server zustellt, aber nicht lesen soll).
 //
@@ -57,6 +58,8 @@ export type Content =
   | {t: 'ha-snd-test'; k: RuleKind} // App → Bot (25.12.): Probealarm im Haus, 3 Sek. leise (nur Verwalter); Antwort ha-snd-res
   | {t: 'ha-snd-res'; r: SndRes} // Bot → App: wo der Probealarm gespielt hat (kein Nachhol-Weg nötig, siehe haRules)
   | {t: 'ha-err'; e: HomeErrKind; n?: string; m?: string} // Bot → App (24.11.): ha = Add-on erreicht Home Assistant nicht (kommt bei jeder Anfrage erneut = Nachhol-Weg), cmd = Befehl fehlgeschlagen, deny = Befehl abgelehnt (beides nur Hinweis; geht er verloren, sieht man am Stand, dass sich nichts geändert hat)
+  | {t: 'fam-sec'; s: string} // Besitzer → Familienmitglied (31.12.): Geheimnis, mit dem es sich beim Zuhause ausweist (home/homeFamKey.ts, alle 6 Std. erneut)
+  | {t: 'ha-pair'; p: PairMsg} // beide Richtungen (31.12.): Schlüssel beim Verbinden prüfen, Ablauf + Nachhol-Weg siehe home/haPair.ts
   | {t: 'ha-mon-req'} // App → Bot: Überwachung intern (14.12.), App fragt bei jedem Öffnen der Seite = Nachhol-Weg
   | {t: 'ha-mon'; v: MonView} // Bot → App: Stand der Überwachung (nicht gespeichert)
   | {t: 'ha-mon-set'; s: MonSet} // App → Bot: Auswahl ändern; App schickt erneut, solange ha-mon die Änderung nicht zeigt (max. 3)
@@ -400,6 +403,13 @@ export function open(payload: string): Content | null {
     if (c && c.t === 'ha-mon-set') {
       const m = validMonSet(c.s);
       return m ? {t: 'ha-mon-set', s: m} : null;
+    }
+    if (c && c.t === 'fam-sec') {
+      return typeof c.s === 'string' && /^[0-9a-f]{32}$/.test(c.s) ? {t: 'fam-sec', s: c.s} : null;
+    }
+    if (c && c.t === 'ha-pair') {
+      const m = validPairMsg(c.p);
+      return m ? {t: 'ha-pair', p: m} : null;
     }
     if (c && c.t === 'ha-err' && (c.e === 'ha' || c.e === 'cmd' || c.e === 'deny')) {
       return {t: 'ha-err', e: c.e, ...(typeof c.n === 'string' ? {n: c.n.slice(0, 40)} : {}), ...(typeof c.m === 'string' ? {m: c.m.slice(0, 120)} : {})};

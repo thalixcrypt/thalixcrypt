@@ -14,6 +14,7 @@ import {SOS_ORANGE} from '../components/SosButton';
 import {useAppState} from '../state/AppState';
 import {locationAllowed} from '../lib/location';
 import {t} from '../lib/i18n';
+import {emNumbers} from '../lib/emergency';
 import {isSupport} from '../lib/support';
 import {HOME_NAME} from '../components/HomeInviteCard';
 import {currentHomeBot} from '../home/homeStore';
@@ -56,7 +57,7 @@ export default function SosSetupScreen({navigation}: Props) {
         <Text style={styles.intro}>
           {t('Hältst du oben den SOS-Knopf 2 Sekunden fest, bekommen diese Kontakte nach 5 Sekunden einen Notruf mit deinem Standort – verschlüsselt. Bis zu 5 Kontakte.')}
         </Text>
-        <Text style={styles.warn}>{t('SOS ersetzt nicht 112: Polizei und Rettungsdienst werden nicht benachrichtigt.')}</Text>
+        <Text style={styles.warn}>{t('SOS ersetzt nicht {nr}: Polizei und Rettungsdienst werden nicht benachrichtigt.', {nr: emNumbers().call})}</Text>
         <HelpPill guide="sos" color="#FF9A3C" style={{marginBottom: 14}} />
         {people.length === 0 ? <Text style={styles.empty}>{t('Du hast noch keine Kontakte.')}</Text> : null}
         {people.map(([k, c]) => {

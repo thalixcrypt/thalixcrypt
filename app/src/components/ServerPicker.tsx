@@ -34,11 +34,13 @@ export default function ServerPicker({
   ownOnly,
   light,
   fromLink,
+  onAsking,
 }: {
   initial?: ServerChoice | null;
   onChange: (r: PickResult | null) => void;
   ownOnly?: boolean; // Einstellungen → Server: Wechsel weg von thalixcrypt.de
   light?: boolean; // Anmelde-Seite ist immer dunkel
+  onAsking?: (v: boolean) => void; // Nachfrage „Wirklich ein eigener Server?“ ist offen → Knopf der Seite so lange ausblenden
   fromLink?: boolean; // 0.140 (Sicherheitsprüfung 03.12.): Server kam über einen Link → erst nach Warnung + Häkchen gültig
 }) {
   // Wer einen fremden Server-Link schickt, bekommt Passwort und Nachrichten – darum wie beim Zuhause-Verbinden:
@@ -56,6 +58,13 @@ export default function ServerPicker({
     emit(lastOk.current);
   };
   const [own, setOwn] = useState(!!initial || !!ownOnly);
+  // 31.12. (Facebook-Gruppe, Entwurf docs/entwuerfe/serverwahl-app.png): „Läuft in Home Assistant“ klang für alle mit Home
+  // Assistant wie die richtige Wahl → klare Empfehlung + Nachfrage, bevor es zum eigenen Server geht
+  const [asking, setAsking] = useState(false);
+  const ask = (v: boolean) => {
+    setAsking(v);
+    onAsking?.(v);
+  };
   const [addr, setAddr] = useState(initial?.u.replace(/^https:\/\//, '') ?? '');
   const [fp, setFp] = useState(initial?.fp ?? '');
   const [state, setState] = useState<'idle' | 'busy' | Probe>('idle');
@@ -116,11 +125,15 @@ export default function ServerPicker({
 
   const Opt = ({
     on,
+    tag,
+    tagWarn,
     title,
     text,
     onPress,
   }: {
     on: boolean;
+    tag: string;
+    tagWarn?: boolean;
     title: string;
     text: string;
     onPress: () => void;
@@ -141,6 +154,9 @@ export default function ServerPicker({
         {on ? <View style={styles.radioDot} /> : null}
       </View>
       <View style={styles.flex}>
+        <View style={[styles.tag, tagWarn && styles.tagWarn]}>
+          <Text style={[styles.tagText, tagWarn && styles.tagTextWarn]}>{tag}</Text>
+        </View>
         <Text style={[styles.optTitle, { color: ink }]}>{title}</Text>
         <Text style={[styles.optText, { color: sub }]}>{text}</Text>
       </View>
@@ -162,25 +178,71 @@ export default function ServerPicker({
           )
       : '';
 
+  if (asking) {
+    return (
+      <View style={styles.ask}>
+        <Text style={[styles.askTitle, { color: ink }]}>{t('Wirklich ein eigener Server?')}</Text>
+        <Text style={[styles.askText, { color: ink }]}>
+          {t('Willst du nur dein Home Assistant verbinden? Dann nimm thalixcrypt.de.')}
+        </Text>
+        <Text style={[styles.askText, { color: ink }]}>{t('Mit einem eigenen Server:')}</Text>
+        {[
+          t('schreibst du nur mit Leuten auf deinem Server'),
+          t('brauchst du unterwegs ein VPN'),
+          t('musst du das Add-on „thalixcrypt Server“ selbst betreiben'),
+        ].map(x => (
+          <View key={x} style={styles.li}>
+            <Text style={[styles.askItem, { color: sub }]}>•  </Text>
+            <Text style={[styles.askItem, styles.flex, { color: sub }]}>{x}</Text>
+          </View>
+        ))}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            ask(false);
+            setOwn(false);
+            emit({ main: true });
+          }}
+          style={({ pressed }) => [styles.scan, styles.askBtn, pressed && styles.pressed]}
+        >
+          <Text style={styles.scanText}>{t('Nein, thalixcrypt.de nehmen')}</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            ask(false);
+            setOwn(true);
+          }}
+          style={({ pressed }) => [styles.askBtn2, { borderColor: sub }, pressed && styles.pressed]}
+        >
+          <Text style={[styles.askBtn2Text, { color: ink }]}>{t('Ja, ich betreibe einen eigenen')}</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   return (
     <View>
       {!ownOnly ? (
         <>
           <Opt
             on={!own}
+            tag={t('RICHTIG FÜR FAST ALLE')}
             title="thalixcrypt.de"
             text={t(
-              'Für alle. Du kannst mit allen thalixcrypt-Nutzern schreiben.',
+              'Auch mit Home Assistant. Geht zu Hause und unterwegs, du kannst mit allen schreiben. Nichts weiter nötig.',
             )}
             onPress={() => setOwn(false)}
           />
           <Opt
             on={own}
+            tag={t('NUR FÜR PROFIS')}
+            tagWarn
             title={t('Eigener Server')}
             text={t(
-              'Läuft bei dir zu Hause in Home Assistant. Nur Konten auf deinem Server können sich schreiben.',
+              'Nur wenn du das Add-on „thalixcrypt Server“ selbst betreibst. Zum Verbinden von Home Assistant brauchst du das nicht.',
             )}
-            onPress={() => setOwn(true)}
+            onPress={() => (own ? undefined : ask(true))}
           />
         </>
       ) : null}
@@ -311,6 +373,18 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     backgroundColor: colors.neonGreen,
   },
+  tag: { alignSelf: 'flex-start', backgroundColor: '#2fb457', borderRadius: 7, paddingHorizontal: 8, paddingVertical: 3, marginBottom: 5 },
+  tagWarn: { backgroundColor: '#FF9A3C' },
+  tagText: { color: '#fff', fontSize: 10.5, fontWeight: '900', letterSpacing: 0.8 },
+  tagTextWarn: { color: '#1a0d03' },
+  ask: { paddingTop: 6 },
+  askTitle: { fontSize: 20, fontWeight: '900', marginBottom: 10 },
+  askText: { fontSize: 15, lineHeight: 21, marginBottom: 8 },
+  li: { flexDirection: 'row', marginBottom: 4 },
+  askItem: { fontSize: 14.5, lineHeight: 20 },
+  askBtn: { marginTop: 16 },
+  askBtn2: { borderWidth: 1.5, borderRadius: 14, paddingVertical: 12, alignItems: 'center', marginTop: 10 },
+  askBtn2Text: { fontWeight: '700', fontSize: 15 },
   optTitle: { fontSize: 16, fontWeight: '700' },
   optText: { fontSize: 13.5, lineHeight: 19, marginTop: 2 },
   ownBox: { marginTop: 12 },

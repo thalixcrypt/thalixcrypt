@@ -65,7 +65,7 @@ const {createNina} = require('./nina'); // 0.40.0: amtliche Warnungen für alle
 
 const scrypt = promisify(crypto.scrypt);
 
-const VERSION = '0.40.10';
+const VERSION = '0.40.15';
 const CALLRING_BUILD = 51; // ab dieser App-Version klingelt ein Anruf als Vollbild (0.12.0)
 const PORT = Number(process.env.CIPHER_PORT || 8787);
 // 127.0.0.1 = nur dieser Mac (und der Android-Simulator darauf über 10.0.2.2).
@@ -177,6 +177,11 @@ function loadQueues() {
     return;
   }
   for (const f of fs.readdirSync(QUEUE_DIR)) {
+    // 0.40.15: beiseitegelegte Dateien höchstens so lange aufheben wie Nachrichten selbst (4 Wochen)
+    const bad = /\.json\.kaputt-(\d+)$/.exec(f);
+    if (bad && Date.now() - Number(bad[1]) > 28 * 86400000) {
+      fs.rmSync(path.join(QUEUE_DIR, f), {force: true});
+    }
     const m = /^([0-9a-f]+)\.json$/.exec(f);
     if (!m) {
       continue;
@@ -196,6 +201,17 @@ function loadQueues() {
       } catch {}
     }
   }
+}
+// Konto gelöscht → auch seine beiseitegelegten Warteschlangen
+function dropBroken(u) {
+  try {
+    const start = path.basename(queueFile(u)) + '.kaputt-';
+    for (const f of fs.readdirSync(QUEUE_DIR)) {
+      if (f.startsWith(start)) {
+        fs.rmSync(path.join(QUEUE_DIR, f), {force: true});
+      }
+    }
+  } catch {} // Ordner gibt es noch nicht
 }
 function writeAtomic(file, text) {
   const tmp = file + '.tmp';
@@ -486,7 +502,11 @@ function readJson(req, max = MAX_BODY) {
         return resolve({});
       }
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (v === null || typeof v !== 'object') {
+          throw new Error('kein Objekt');
+        }
+        resolve(v);
       } catch {
         reject(Object.assign(new Error('kein JSON'), {status: 400}));
       }
@@ -639,7 +659,7 @@ route('GET', /^\/sitemap\.xml$/, async (req, res) => {
     slugs = JSON.parse(fs.readFileSync(path.join(__dirname, 'web', 'pages', 'slugs.json'), 'utf8'));
   } catch {}
   // je Sprache die feste Adresse (09.12.: ohne ?lang, wenn die Adresse die Sprache schon festlegt – wie im canonical der Seiten)
-  const pairs = [['/', '/'], ['/testen', '/test'], ['/funktionen', '/features'], ['/philosophie', '/philosophy'], ['/projekt', '/project'], ['/hilfe', '/help'], ['/konto-loeschen', '/delete-account'], ['/home', '/home'], ['/zuhause', '/home/setup'], ['/ki-agent', '/ai-agent'], ...slugs.de.map((x, i) => ['/funktionen/' + x, '/features/' + slugs.en[i]])];
+  const pairs = [['/', '/'], ['/testen', '/test'], ['/funktionen', '/features'], ['/philosophie', '/philosophy'], ['/projekt', '/project'], ['/hilfe', '/help'], ['/konto-loeschen', '/delete-account'], ['/home', '/home'], ['/docker', '/docker'], ['/zuhause', '/home/setup'], ['/ki-agent', '/ai-agent'], ...slugs.de.map((x, i) => ['/funktionen/' + x, '/features/' + slugs.en[i]])];
   const paths = [...pairs.flatMap(([de, en]) => (de === en ? [de + '?lang=de', en + '?lang=en'] : [de, en])), '/datenschutz', '/impressum', '/nutzungsbedingungen'];
   const body = paths.map(p => `  <url><loc>https://thalixcrypt.de${p}</loc></url>`).join('\n');
   res.writeHead(200, {'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'max-age=3600'});
@@ -1074,7 +1094,7 @@ function dayHash(text) {
 route('POST', /^\/api\/register$/, async (req, res) => {
   const ipk = ipKey(req);
   const local = isLocalReq(req); // Selbsttests am Mac
-  if (!local && (limited('reg:' + ipk, 5, 3600000) || limited('regday:' + ipk, 15, 86400000) || limited('reg:all', 300, 3600000))) {
+  if (!local && (limited('reg:' + ipk, 5, 3600000) || limited('regday:' + ipk, 15, 86400000) || limited('regnet:' + netKey(req), 60, 3600000))) {
     req.resume();
     return send(res, 429, {error: 'too_many_requests'});
   }
@@ -1102,6 +1122,11 @@ route('POST', /^\/api\/register$/, async (req, res) => {
   const phrase = normalizePhrase(b.recoveryPhrase);
   if (phrase.split(' ').length !== 12) {
     return send(res, 400, {error: 'recovery_required'});
+  }
+  // 0.40.15 (Prüfung 31.12.): Gesamtgrenze erst nach gültiger Eingabe und nie für Kopplungen – vorher konnte ein einzelner
+  // Anschluss mit 300 leeren Anfragen das Anlegen neuer Konten für alle sperren. Dafür je Netz eine Bremse (oben).
+  if (!local && !paired && limited('reg:all', 1000, 3600000)) {
+    return send(res, 429, {error: 'too_many_requests'});
   }
   const user = {
     display: shown,
@@ -1150,7 +1175,7 @@ route('POST', /^\/api\/pair$/, async (req, res) => {
   const ipk = ipKey(req);
   const local = isLocalReq(req);
   req.resume();
-  if (!local && (limited('pair:' + ipk, 12, 3600000) || limited('pair:all', 600, 3600000))) {
+  if (!local && (limited('pair:' + ipk, 12, 3600000) || limited('pairnet:' + netKey(req), 60, 3600000))) {
     return send(res, 429, {error: 'too_many_requests'});
   }
   let code = '';
@@ -1528,14 +1553,21 @@ route('PUT', /^\/api\/watch$/, async (req, res) => {
 // Zuhause UND Empfänger und nur Ausfälle – vorher konnte ein fremdes Zuhause das Kontingent des eigenen aufbrauchen.
 // „Wieder da“ kommt genau dann, wenn auch der Ausfall gemeldet wurde.
 const homeMuted = new Set();
-function pushHome(bot, username, texts, down) {
+// Erinnerungen (again) können den Merker nicht setzen: der erste Hinweis kam ja an, also muss auch „wieder da“ kommen (0.40.15).
+function pushHome(bot, username, texts, down, again = false) {
   const key = 'homepush:' + bot + '|' + username;
   if (down) {
     if (limited(key, 12, 86400000)) {
-      homeMuted.add(key);
+      if (!again) {
+        homeMuted.add(key);
+      }
       return;
     }
-    homeMuted.delete(key);
+    if (!again) {
+      homeMuted.delete(key);
+    } else if (homeMuted.has(key)) {
+      return; // schon der erste Hinweis blieb weg
+    }
   } else if (homeMuted.delete(key)) {
     return;
   }
@@ -1585,7 +1617,7 @@ function checkWatch() {
       // nur Ausfälle ab 0.38.6 (haben n) – alte, längst stille Bots bekommen keine Erinnerung
       w.n += 1;
       saveDb();
-      users.forEach(u => pushHome(bot, u, downText(Math.round((now - w.down) / 60000)), true));
+      users.forEach(u => pushHome(bot, u, downText(Math.round((now - w.down) / 60000)), true, true));
       console.log(`[${new Date().toISOString()}] Zuhause-Wächter: Bot weiter still (Erinnerung ${w.n})`);
     } else if (w.down && heard && now - seen < 2 * 60 * 1000) {
       const min = Math.max(1, Math.round((now - w.down) / 60000));
@@ -1652,8 +1684,15 @@ function checkRemind(now = Date.now()) {
 setInterval(checkRemind, 5 * 60 * 1000).unref();
 
 // --- Weckruf-Weiterleitung für eigene Server (0.38.0): nur auf thalixcrypt.de (hat die Google/Apple-Schlüssel)
+// Familien-Link ins Zuhause angenommen (0.40.12)
+const JOINED_TEXT = {
+  de: '🏠 Jemand möchte in dein Zuhause. Bitte öffne thalixcrypt und bestätige.',
+  en: '🏠 Someone wants to join your home. Please open thalixcrypt and confirm.',
+  uk: '🏠 Хтось хоче приєднатися до твого дому. Відкрий thalixcrypt і підтверди.',
+};
 const RELAY_TEXT = relay.textCheck([
   ...[1, 7].flatMap(n => Object.values(REMIND_TEXT).map(f => f(n))),
+  ...Object.values(JOINED_TEXT),
   ...Object.values(WATCH_TEXT).flatMap(w => [w.down(5), w.down(30), w.down(120), w.up(1), w.up(7)]),
 ]);
 const relayServing = () => !RELAY_URL && push.enabled();
@@ -1946,6 +1985,7 @@ function purgeUser(u) {
   delete db.via[u];
   delete db.blocks[u];
   delete db.queue[u];
+  dropBroken(u);
   delete db.mutes[u];
   delete db.badge[u];
   delete db.remind[u];
@@ -2252,20 +2292,22 @@ route('POST', /^\/api\/invites$/, async (req, res) => {
   if (!me) {
     return;
   }
+  const home = (await readJson(req)).home === true; // 0.40.12 (31.12.): Familien-Link ins Zuhause – nur 24 Std., Bescheid beim Annehmen
   const mine = Object.values(db.invites).filter(i => i.from === me);
   if (mine.length >= MAX_OPEN_INVITES) {
-    // ältesten offenen Link verfallen lassen
+    // ältesten offenen Link verfallen lassen (nach Erstellzeit: der Familien-Link läuft früher ab, ist aber nicht der älteste)
+    const madeAt = i => i.exp - (i.home ? 1 : INVITE_DAYS) * 86400000;
     const oldest = Object.entries(db.invites)
       .filter(([, i]) => i.from === me)
-      .sort((x, y) => x[1].exp - y[1].exp)[0];
+      .sort((x, y) => madeAt(x[1]) - madeAt(y[1]))[0];
     delete db.invites[oldest[0]];
   }
   const token = crypto.randomBytes(16).toString('base64url');
-  const exp = Date.now() + INVITE_DAYS * 86400000;
+  const exp = Date.now() + (home ? 1 : INVITE_DAYS) * 86400000;
   // id = Kennzeichen für den Einladenden: Er erfährt später, über WELCHEN Link jemand kam
   // (wichtig für Links aus dem Geheimen Bereich – der Chat landet dann auch dort).
   const id = newId();
-  db.invites[sha256(token)] = {from: me, exp, id};
+  db.invites[sha256(token)] = {from: me, exp, id, ...(home ? {home: true} : {})};
   saveDb();
   send(res, 201, {token, id, expires: exp});
 });
@@ -2315,6 +2357,12 @@ route('POST', /^\/api\/invites\/([^/]+)\/accept$/, async (req, res, m) => {
   if (!isContact(me, inv.from)) {
     linkContacts(me, inv.from);
     (db.via[inv.from] = db.via[inv.from] || {})[me] = inv.id;
+  } else if (inv.home) {
+    (db.via[inv.from] = db.via[inv.from] || {})[me] = inv.id; // schon Kontakt: der Einladende muss trotzdem erfahren, dass er wartet
+    bump(inv.from);
+  }
+  if (inv.home) {
+    pushText(inv.from, 'joined', JOINED_TEXT);
   }
   saveDb();
   send(res, 200, {status: 'connected', username: shownName(inv.from)});
@@ -2998,10 +3046,16 @@ h1{font-size:30px;margin:0 0 14px}p{color:#C7CAC1;line-height:1.5}.h{color:#9A9D
 .btn{display:block;text-align:center;background:#BDFC4D;color:#0E0E0C;font-weight:800;font-size:18px;padding:18px;border-radius:18px;text-decoration:none;margin-top:18px}
 .sec{background:#161815;color:#F0F3EC;border:1px solid #2a2c28}.code{font:800 34px/1 ui-monospace,Menlo,monospace;letter-spacing:6px;color:#BDFC4D;text-align:center;margin:10px 0 4px}
 </style></head><body><h1>${T[0]}</h1><p>${T[1]}</p>
-<a class="btn" href="thalixcrypt://zuhause/${code}">${T[2]}</a>
+<a class="btn" id="b" href="thalixcrypt://zuhause/${code}">${T[2]}</a>
+<script>var h=/^#([0-9a-f]{32})$/i.exec(location.hash);if(h)document.getElementById('b').href+='#'+h[1].toLowerCase()</script>
 <p class="h">${T[3]}</p><div class="code">${code.slice(0, 3)} ${code.slice(3)}</div>
 <a class="btn sec" href="/${en ? 'home/setup' : 'zuhause'}">${T[4]}</a>
 </body></html>`);
+});
+// iPhone (0.40.14, App 0.160): Prüf- und Zuhause-Links öffnen direkt die App, ohne unsere Seite dazwischen – so sieht auch ein
+// übernommener Server das Geheimnis hinter „#“ nicht. Apple holt diese Datei selbst ab und merkt sie sich.
+route('GET', /^\/(?:\.well-known\/)?apple-app-site-association$/, async (req, res) => {
+  send(res, 200, {applinks: {details: [{appIDs: ['QGZDW6BT8L.de.thalixcrypt.app'], components: [{'/': '/p/*'}, {'/': '/z/*'}, {'/': '/i/*', '?': {z: '1'}}]}]}});
 });
 // Android-App-Links (0.22.0): erlaubt der App, https://thalixcrypt.de/p/… direkt zu öffnen (Fingerabdruck des Signatur-Zertifikats)
 route('GET', /^\/\.well-known\/assetlinks\.json$/, async (req, res) => {
@@ -3031,6 +3085,7 @@ route('GET', /^\/homeassistant\/?$/, async (req, res, m, url) => {
   res.writeHead(301, {Location: '/home' + url.search});
   res.end();
 });
+route('GET', /^\/docker\/?$/, async (req, res, m, url) => sendPage(res, pickLang(req, url), 'docker')); // Home Assistant im Docker-Container (31.12.)
 route('GET', /^\/home\/?$/, async (req, res, m, url) => sendPage(res, pickLang(req, url), 'zuhause-ha'));
 // Landingpage für neue Home-Assistant-Nutzer (0.35.0, User 18.11.): /zuhause (DE) und /home/setup (EN, bis 23.11. /home) zeigen
 // dieselbe Seite; ohne ?lang entscheidet die Adresse die Sprache
@@ -3105,8 +3160,9 @@ const AGENT_FILES = {
   'hermes/thalixcrypt-hermes.tgz': 'application/gzip',
   'openclaw/install.sh': 'text/x-shellscript; charset=utf-8',
   'openclaw/thalixcrypt-openclaw.tgz': 'application/gzip',
+  'docker/thalixcrypt-docker.tgz': 'application/gzip', // Home Assistant im Docker-Container (30.12.)
 };
-route('GET', /^\/((?:hermes|openclaw)\/[a-z.-]+)$/, async (req, res, m) => {
+route('GET', /^\/((?:hermes|openclaw|docker)\/[a-z.-]+)$/, async (req, res, m) => {
   const type = AGENT_FILES[m[1]];
   const file = path.join(__dirname, m[1]);
   if (!type || !fs.existsSync(file)) {
@@ -3117,9 +3173,13 @@ route('GET', /^\/((?:hermes|openclaw)\/[a-z.-]+)$/, async (req, res, m) => {
 });
 
 // --- Einladungs-Seite für den Browser (wenn jemand den Link ohne App öffnet)
-route('GET', /^\/i\/([A-Za-z0-9_-]{16,40})$/, async (req, res, m) => {
+route('GET', /^\/i\/([A-Za-z0-9_-]{16,40})$/, async (req, res, m, url) => {
   const valid = !!findInvite(m[1]);
-  const app = `cipher://einladung/${m[1]}`;
+  const home = url.searchParams.get('z') === '1'; // Familien-Link ins Zuhause (0.40.12)
+  const en = home && pickLang(req, url) === 'en';
+  const app = `cipher://einladung/${m[1]}${home ? '?z=1' : ''}`;
+  // 0.40.15: Geheimnis hinter „#“ (bekommt der Server nicht) nur an den Knopf weiterreichen
+  const pass = "<script>var h=/^#([0-9a-f]{32})$/i.exec(location.hash);if(h)document.getElementById('b').href+='#'+h[1].toLowerCase()</script>";
   res.writeHead(valid ? 200 : 404, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'});
   res.end(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>thalixcrypt – Einladung</title><style>
@@ -3129,7 +3189,17 @@ p{color:#C7CAC1;line-height:1.5}.h{color:#9A9D96;font-size:14px}
 .btn{display:block;text-align:center;background:#BDFC4D;color:#0E0E0C;font-weight:800;font-size:18px;padding:18px;border-radius:18px;text-decoration:none;margin-top:18px}
 .sec{background:#161815;color:#F0F3EC;border:1px solid #2a2c28}
 </style></head><body><h1><i></i>thalixcrypt</h1><p class="s">deine Daten gehören dir!</p>
-${valid
+${valid && home
+    ? en
+      ? `<p style="font-size:20px;color:#F0F3EC;font-weight:700">🏠 You’re invited to join a home.</p><p>You get alarms and alerts from the house on your phone and can chat with each other, end-to-end encrypted.</p>
+<a class="btn" id="b" href="${app}">Open in thalixcrypt</a>${pass}
+<a class="btn sec" href="/test">Don’t have the app? Get it for free</a>
+<p class="h">After installing, <b>open this link once more</b>. It works once and for 24 hours. Only accept if you know who sent it.</p>`
+      : `<p style="font-size:20px;color:#F0F3EC;font-weight:700">🏠 Du bist in ein Zuhause eingeladen.</p><p>Du bekommst Alarm und Meldungen des Hauses aufs Handy, und ihr könnt euch schreiben, Ende-zu-Ende verschlüsselt.</p>
+<a class="btn" id="b" href="${app}">In thalixcrypt öffnen</a>${pass}
+<a class="btn sec" href="/testen">Noch keine App? Hier kostenlos laden</a>
+<p class="h">Nach der Installation <b>diesen Link noch einmal öffnen</b>. Er gilt einmal und 24 Stunden. Nur annehmen, wenn du weißt, von wem er kommt.</p>`
+    : valid
     ? `<p>Du wurdest zu einem privaten, verschlüsselten Chat eingeladen.</p>
 <a class="btn" href="${app}">In thalixcrypt öffnen</a>
 <a class="btn sec" href="/testen">Noch keine App? Hier kostenlos laden</a>

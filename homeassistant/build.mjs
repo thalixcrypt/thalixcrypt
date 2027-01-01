@@ -31,6 +31,8 @@ await build({
 console.log('gebaut: thalixcrypt/bot.js');
 fs.copyFileSync(path.join(here, 'thalixcrypt/bot.js'), path.join(here, 'hermes/thalixcrypt/bot.js')); // gleicher Bot für das Hermes-Plugin
 fs.copyFileSync(path.join(here, 'thalixcrypt/bot.js'), path.join(here, 'openclaw/thalixcrypt/bot.cjs')); // und für das OpenClaw-Plugin (Paket ist ESM → .cjs)
+fs.copyFileSync(path.join(here, 'thalixcrypt/bot.js'), path.join(here, 'docker/bot.js')); // Home Assistant im Docker-Container (30.12.)
+fs.cpSync(path.join(here, 'thalixcrypt/sounds'), path.join(here, 'docker/sounds'), {recursive: true});
 // OpenClaw-Plugin: fertige Pakete brauchen JavaScript (dist/), das SDK bleibt extern (stellt OpenClaw bereit)
 for (const entry of ['index', 'setup-entry']) {
   await build({

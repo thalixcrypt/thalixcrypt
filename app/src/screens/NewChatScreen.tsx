@@ -106,7 +106,7 @@ export default function NewChatScreen({route, navigation}: Props) {
     setNote(null);
     const r = await scanInviteCode();
     if (r && 'token' in r) {
-      navigation.navigate('Invite', {token: r.token});
+      navigation.navigate('Invite', {token: r.token, home: r.home, s: r.s});
     } else if (r) {
       setNote({ok: false, text: r.error});
     }

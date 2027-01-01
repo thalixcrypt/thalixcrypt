@@ -157,6 +157,7 @@ export default function OnboardingScreen({navigation, route}: Props) {
   // Server wählen (30.11., Entwurf docs/entwuerfe/selfhosted-app.png): Kasten unten auf Startfrage, Registrieren und Anmelden
   const [serverOpen, setServerOpen] = useState<ServerChoice | null | false>(false);
   const [serverFromLink, setServerFromLink] = useState(false); // 0.140: aus Link → Warnung + Häkchen
+  const [serverAsking, setServerAsking] = useState(false); // Nachfrage „Wirklich ein eigener Server?“ offen (31.12.)
   const [serverPick, setServerPick] = useState<PickResult | null>(null);
   useEffect(() => {
     const show = () => {
@@ -164,6 +165,7 @@ export default function OnboardingScreen({navigation, route}: Props) {
       if (c) {
         setServerPick(null);
         setServerFromLink(true);
+        setServerAsking(false);
         setServerOpen(c);
       }
     };
@@ -545,6 +547,7 @@ export default function OnboardingScreen({navigation, route}: Props) {
       style={({pressed}) => [styles.serverBox, pressed && {opacity: 0.7}]}
       onPress={() => {
         setServerPick(null);
+        setServerAsking(false);
         setServerFromLink(false);
         setServerOpen(serverChoice());
       }}
@@ -561,14 +564,16 @@ export default function OnboardingScreen({navigation, route}: Props) {
       <KeyboardAvoidingView behavior="padding" style={styles.sheetWrap} pointerEvents="box-none">
         <View style={[styles.sheet, {paddingBottom: insets.bottom + 18}]}>
           <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-            <Text style={styles.sheetTitle}>{t('Welcher Server?')}</Text>
-            {serverOpen !== false ? <ServerPicker key={serverOpen ? serverOpen.u + (serverOpen.fp ?? '') : '-'} initial={serverOpen} onChange={setServerPick} fromLink={serverFromLink} /> : null}
+            {serverAsking ? null : <Text style={styles.sheetTitle}>{t('Welcher Server?')}</Text>}
+            {serverOpen !== false ? <ServerPicker key={serverOpen ? serverOpen.u + (serverOpen.fp ?? '') : '-'} initial={serverOpen} onChange={setServerPick} fromLink={serverFromLink} onAsking={setServerAsking} /> : null}
+            {serverAsking ? null : (
             <Pressable
               style={({pressed}) => [styles.btn, styles.sheetBtn, !serverPick && styles.btnDim, pressed && !!serverPick && styles.pressed]}
               disabled={!serverPick}
               onPress={useServer}>
-              <Text style={styles.btnText}>{t('Diesen Server nutzen')}</Text>
+              <Text style={styles.btnText}>{serverPick?.main ? t('thalixcrypt.de nutzen') : t('Diesen Server nutzen')}</Text>
             </Pressable>
+            )}
             <Pressable onPress={() => setServerOpen(false)} hitSlop={10}>
               <Text style={styles.backLink}>{t('Abbrechen')}</Text>
             </Pressable>

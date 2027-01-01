@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Djordje Pavlovic
 name: thalixcrypt
-version: "1.27.0"
+version: "1.28.1"
 slug: thalixcrypt
 description: End-to-end encrypted alerts and control on your phone via the thalixcrypt messenger / Verschlüsselte Meldungen und Steuerung aufs Handy (independent project, not an official Home Assistant product)
 url: https://thalixcrypt.de
@@ -21,6 +21,7 @@ options:
   greeting: true
   alarm_sound: true
   radio_ignore: []
+  own_server: false
 schema:
   name: match(^[A-Za-z0-9_.]{3,20}$)?
   allowed_users:
@@ -30,4 +31,5 @@ schema:
   radio_pin: password?
   radio_ignore:
     - str
+  own_server: bool?
   server: url?

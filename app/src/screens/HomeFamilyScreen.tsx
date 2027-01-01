@@ -9,11 +9,11 @@ import type {RootStackParamList} from '../navigation/types';
 import {colors} from '../theme/colors';
 import {t} from '../lib/i18n';
 import {useAppState} from '../state/AppState';
-import {useHome, famChange} from '../home/homeStore';
+import {useHome, famChange, famInvite} from '../home/homeStore';
 import type {FamMember, FamRole, FamSet} from '../home/haFamily';
 import {askConfirm} from '../components/ConfirmSheet';
 import {HOME_NAME} from '../components/HomeInviteCard';
-import {shareInviteLink} from '../lib/invite';
+import HomeJoinCards from '../components/HomeJoinCard';
 import ThemeBg from '../components/ThemeBg';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'HomeFamily'>;
@@ -28,6 +28,7 @@ export default function HomeFamilyScreen({navigation}: Props) {
   const {username, messenger, openChats, nameOf} = useAppState();
   const {bot, fam, famPending} = useHome();
   const me = username.toLowerCase();
+  const verified = !!openChats.find(c => c.partner && c.partner.toLowerCase() === bot?.toLowerCase())?.verified;
   const [pick, setPick] = useState<string[] | null>(null); // offenes Einladen-Fenster: ausgewählte Usernamen
   const [role, setRole] = useState<FamRole>('fam');
 
@@ -60,11 +61,12 @@ export default function HomeFamilyScreen({navigation}: Props) {
   const edit = (x: FamMember) =>
     askConfirm({
       title: nameOf(x.u),
-      text: x.st === 'inv' ? t('Einladung noch nicht angenommen.') : x.st === 'no' ? t('Hat die Einladung abgelehnt.') : t('Was darf {name}?', {name: nameOf(x.u)}),
+      text: x.st === 'inv' ? t('Einladung noch nicht angenommen.') : x.st === 'no' ? t('Hat die Einladung abgelehnt.') : x.lim ? t('Noch nicht geprüft: Bis dahin bekommt {name} nur Meldungen. Meist hilft es, dort thalixcrypt zu aktualisieren und zu öffnen. „Ohne Prüfung freigeben“ nur, wenn ihr sicher seid.', {name: nameOf(x.u)}) : t('Was darf {name}?', {name: nameOf(x.u)}),
       actions: [
         ...(x.st === 'no'
-          ? [{label: t('Nochmal einladen'), onPress: () => send({u: x.u, r: x.r})}]
+          ? [{label: t('Nochmal einladen'), onPress: () => send(famInvite(x.u, x.r))}]
           : (['fam', 'msg'] as FamRole[]).map(r => ({label: (x.r === r ? '✓ ' : '') + ROLE_LABEL(r), onPress: () => x.r !== r && send({u: x.u, r})}))),
+        ...(x.st === 'ok' && x.lim ? [{label: t('Ohne Prüfung freigeben'), onPress: () => send({u: x.u, r: x.r, free: true})}] : []),
         {
           label: x.st === 'ok' ? t('Aus dem Zuhause entfernen') : t('Einladung zurückziehen'),
           style: 'danger' as const,
@@ -84,7 +86,10 @@ export default function HomeFamilyScreen({navigation}: Props) {
     );
 
   const invite = () => {
-    (pick ?? []).forEach(u => send({u, r: role}));
+    (pick ?? []).forEach(u => {
+      // neues Mitglied weist sich mit einem eigenen Geheimnis beim Zuhause aus (homeFamKey.ts); es bekommt es Ende-zu-Ende im Chat
+      send(famInvite(u, role));
+    });
     setPick(null);
   };
 
@@ -118,15 +123,35 @@ export default function HomeFamilyScreen({navigation}: Props) {
             </View>
             <View style={styles.flex}>
               <Text style={styles.name} numberOfLines={1}>{nameOf(x.u)}</Text>
-              <Text style={styles.small} numberOfLines={1}>{x.st === 'inv' ? t('Einladung offen') : x.u}</Text>
+              {x.st === 'ok' && x.lim ? (
+                <Text style={[styles.small, styles.lim]} numberOfLines={1}>{t('noch nicht geprüft, nur Meldungen')}</Text>
+              ) : (
+                <Text style={styles.small} numberOfLines={1}>{x.st === 'inv' ? t('Einladung offen') : x.chk ? `${x.u} · ${t('geprüft')} ✓` : x.u}</Text>
+              )}
             </View>
             {tag(x)}
           </Pressable>
         ))}
         {!fam ? <Text style={styles.small}>{t('Frage dein Zuhause …')}</Text> : null}
 
-        <Pressable style={({pressed}) => [styles.btn, pressed && {opacity: 0.85}]} onPress={() => setPick([])}>
-          <Text style={styles.btnText}>＋ {t('Person einladen')}</Text>
+        {/* 31.12. (Entwurf docs/entwuerfe/zuhause-schluessel.png): Schlüssel des Zuhauses nachträglich prüfen */}
+        <Pressable onPress={() => navigation.navigate('HomeCheck')} style={({pressed}) => [styles.row, pressed && {opacity: 0.7}]}>
+          <View style={styles.flex}>
+            <Text style={styles.name}>{t('Verbindung prüfen')}</Text>
+            <Text style={styles.small}>{verified ? t('Schlüssel geprüft') : t('Ist es wirklich dein Home Assistant?')}</Text>
+          </View>
+          {verified ? <Text style={[styles.tag, styles.tagOk]}>{t('GEPRÜFT')}</Text> : <Text style={styles.name}>›</Text>}
+        </Pressable>
+
+        {/* 31.12.: ein Link für App, Kontakt und Zuhause zusammen (Entwurf docs/entwuerfe/familie-link.png) */}
+        <View style={styles.join}>
+          <HomeJoinCards />
+        </View>
+        <Pressable style={({pressed}) => [styles.btn, pressed && {opacity: 0.85}]} onPress={() => navigation.navigate('HomeLink')}>
+          <Text style={styles.btnText}>＋ {t('Neue Person einladen')}</Text>
+        </Pressable>
+        <Pressable style={({pressed}) => [styles.btn2, pressed && {opacity: 0.7}]} onPress={() => setPick([])}>
+          <Text style={styles.btn2Text}>{t('Aus deinen Kontakten')}</Text>
         </Pressable>
         <Text style={styles.hint}>{t('Tipp auf eine Person: Art ändern oder entfernen. Familie sieht und steuert alles, auch die Alarmanlage. Nur Meldungen bekommt Alarm und Hinweise, steuert aber nichts.')}</Text>
       </ScrollView>
@@ -171,7 +196,7 @@ export default function HomeFamilyScreen({navigation}: Props) {
           <Pressable disabled={!pick?.length} style={({pressed}) => [styles.btn, !pick?.length && {opacity: 0.4}, pressed && {opacity: 0.85}]} onPress={invite}>
             <Text style={styles.btnText}>{pick && pick.length > 1 ? t('{n} Einladungen schicken', {n: pick.length}) : t('Einladung schicken')}</Text>
           </Pressable>
-          <Pressable style={({pressed}) => [styles.btn2, pressed && {opacity: 0.7}]} onPress={() => shareInviteLink(messenger.createInvite, 'open')}>
+          <Pressable style={({pressed}) => [styles.btn2, pressed && {opacity: 0.7}]} onPress={() => { setPick(null); setTimeout(() => navigation.navigate('HomeLink'), 300); }}>
             <Text style={styles.btn2Text}>{t('Hat noch kein thalixcrypt? Link schicken')}</Text>
           </Pressable>
         </View>
@@ -181,6 +206,7 @@ export default function HomeFamilyScreen({navigation}: Props) {
 }
 
 const styles = StyleSheet.create({
+  join: {marginHorizontal: -16},
   container: {flex: 1, backgroundColor: colors.background},
   flex: {flex: 1},
   back: {color: colors.textSecondary, fontSize: 15, marginBottom: 8},
@@ -190,6 +216,7 @@ const styles = StyleSheet.create({
   av: {width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center'},
   avText: {color: colors.onNeon, fontWeight: '900', fontSize: 15},
   name: {color: colors.textPrimary, fontSize: 15, fontWeight: '700'},
+  lim: {color: colors.warning},
   small: {color: colors.textSecondary, fontSize: 12, marginTop: 1},
   tag: {fontSize: 10.5, fontWeight: '800', borderRadius: 8, paddingHorizontal: 7, paddingVertical: 3, overflow: 'hidden'},
   tagOwner: {color: colors.accentText, backgroundColor: colors.neonGreen + '22'},

@@ -19,6 +19,9 @@ configuration:
   radio_ignore:
     name: Radios to skip
     description: Easier in the app under Home → Announcement → Manage radios. Names or addresses entered here are taken over at startup.
+  own_server:
+    name: Use own server
+    description: Only switch this on if you also run the add-on “thalixcrypt Server” and your app is connected to that server. Otherwise leave it off. Only matters before the first connection.
   server:
     name: Server (testing only)
     description: Leave empty to use https://thalixcrypt.de.

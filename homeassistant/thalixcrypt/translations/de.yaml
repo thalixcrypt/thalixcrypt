@@ -19,6 +19,9 @@ configuration:
   radio_ignore:
     name: Radios nicht benutzen
     description: Einfacher geht es in der App unter Zuhause → Durchsage → Radios verwalten. Hier eingetragene Namen oder Adressen werden beim Start übernommen.
+  own_server:
+    name: Eigenen Server benutzen
+    description: Nur einschalten, wenn du zusätzlich das Add-on „thalixcrypt Server“ betreibst und deine App mit diesem Server verbunden ist. Sonst aus lassen. Gilt nur vor dem ersten Verbinden.
   server:
     name: Server (nur für Tests)
     description: Leer lassen – dann wird https://thalixcrypt.de benutzt.

@@ -32,6 +32,7 @@ const RULES: Rule[] = [
   [/^Fehlalarm laut ([^:]+): (.+)$/, (_, by, n) => `${by} says false alarm: ${en(n)}`],
   [/^Noch kümmert sich niemand\.$/, 'Nobody is on it yet.'],
   [/^von (\S+)$/, 'by $1'],
+  [/^Achtung: (\S+) hat 5-mal einen falschen Alarm-Code eingegeben\.$/, 'Attention: $1 entered a wrong alarm code 5 times.'],
   // Sensoren
   [/^Bewegung: (.+)$/, 'Motion: $1'],
   [/^(.+) geöffnet$/, '$1 opened'],

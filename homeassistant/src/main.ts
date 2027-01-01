@@ -13,6 +13,7 @@
 // Hermes-Agent (User 25.10.: „Nachrichten statt über Telegram über den Messenger“): mit THX_API_PORT läuft zusätzlich
 // eine kleine Schnittstelle nur auf 127.0.0.1 (Schlüssel in $THX_DATA/api-token), die das Hermes-Plugin nutzt:
 //  GET /events?after=<n>&wait=<s>  → eingegangene Nachrichten   POST /send {to, text}  → verschlüsselt senden   GET /status
+import {dockerEnv} from './dockerEnv';
 import {webcrypto, randomBytes, timingSafeEqual, createDecipheriv, createCipheriv, createHash} from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -23,16 +24,18 @@ import WebSocket from 'ws';
 import {subtleShim} from '../../app/src/crypto/subtleShim';
 import {setServer, call} from './shims/serverApi';
 import {ensureKeyPackages} from '../../app/src/crypto/mls';
+import {homeProver, randomCode, randomLinkSecret, type PairKind, type PairMsg} from '../../app/src/home/haPair';
 import {httpTransport} from '../../app/src/messaging/transport';
 import {e2eTransport} from '../../app/src/messaging/e2eTransport';
-import {seal, open} from '../../app/src/messaging/envelope';
+import {seal, open, type AttRef, type PhotoRef} from '../../app/src/messaging/envelope';
 import {makeRecoveryWords} from '../../app/src/lib/recoveryWords';
 import {langOf, trText} from './lang';
 import {applyOut, buildHaState, haServiceCall, outCandidates, type HaItem, type HaNetDev, type HaState, type ScanResult} from '../../app/src/home/haModel';
 import {scanHome, type Found} from './scan';
 import {radioSound} from './radioSound';
 import {FIRETV_KEYS, MAX_CUSTOM, ONKYO_INPUT, ONKYO_NET, RC_DEVS, TV_KEYS, type RcDev, type RcView} from '../../app/src/home/haRemote';
-import {applyFamSet, famCanControl, famView, type FamFile} from '../../app/src/home/haFamily';
+import {applyFamSet, famCanControl, famProven, famView as famViewRaw, type FamFile} from '../../app/src/home/haFamily';
+import {secretTag} from '../../app/src/home/homeFamKey';
 import {SAY_PAUSE_MS, SAY_ROUNDS, sayVolume, validSayReq, type RadioSet, type SayStatus} from '../../app/src/home/haSay';
 import {MON_DEFAULT, MON_EVERY_MS, MON_FAILS as MON_FAILS_OUT, isMesh, monDur, monStep, type MonSet, type MonTrack, type MonView} from '../../app/src/home/haMon';
 import {ZB_DEVICE_CLASS, ZB_PAIR_S, flowData, flowFields, flowText, zbKindOf, type FlowField, type FlowReq, type FlowView, type ZbDev, type ZbReq, type ZbView} from '../../app/src/home/haSetup';
@@ -51,7 +54,7 @@ declare const __BOT_VERSION__: string; // setzt build.mjs aus config.yaml
 const VERSION = __BOT_VERSION__;
 const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
-type Options = {name?: string; allowed_users: string[]; server?: string; greeting?: boolean; greeting_text?: string; alarm_sound?: boolean; radio_pin?: string; radio_ignore?: string[]};
+type Options = {own_server?: boolean; name?: string; allowed_users: string[]; server?: string; greeting?: boolean; greeting_text?: string; alarm_sound?: boolean; radio_pin?: string; radio_ignore?: string[]};
 const readJson = <T>(f: string): T | null => {
   try {
     return JSON.parse(fs.readFileSync(path.join(DATA, f), 'utf8')) as T;
@@ -62,6 +65,17 @@ const readJson = <T>(f: string): T | null => {
 const writeJson = (f: string, v: unknown) => fs.writeFileSync(path.join(DATA, f), JSON.stringify(v, null, 1), {mode: 0o600});
 
 const opts = readJson<Options>('options.json') ?? {};
+// Home Assistant im Docker-Container (30.12.): Adresse + Zugangsschlüssel aus der Datei .env statt vom Supervisor
+const dock = dockerEnv(process.env);
+if (dock) {
+  Object.assign(opts, dock.opts);
+  if (dock.error) {
+    log('FEHLER:', dock.error);
+    process.exit(1);
+  }
+  process.env.THX_HA_URL = dock.url;
+  process.env.THX_HA_TOKEN = dock.token;
+}
 // Name des Bots: früher von Hand eingetragen (bleibt für alte Installationen + KI-Agent), ab 1.16.0 im Zuhause-Modus
 // ohne Formular: nach dem Verbinden heißt das Konto <besitzer>_zuhause bzw. _home (vergibt der Server, User 18.11.)
 let NAME = opts.name?.trim() || readJson<{name: string}>('account.json')?.name || '';
@@ -106,8 +120,9 @@ const GREETING = opts.greeting_text?.trim() ||
     ? 'Hallo! Ich bin dein Zuhause – das thalixcrypt-Add-on in deinem Home Assistant. Ab jetzt bekommst du hier Nachrichten von deinem Zuhause. Schreib „ping“, um die Verbindung zu testen.'
     : `Hallo! Hier ist ${opts.name}. Ab jetzt erreichst du mich hier – verschlüsselt.`);
 const lc = (s: string) => s.trim().replace(/^@/, '').toLowerCase();
-// Eigener Server im selben Home Assistant (Add-on „thalixcrypt Server“, 30.11.): ein noch nicht verbundenes Zuhause nimmt
-// automatisch diesen (Leitung nur innerhalb des Geräts). Schon verbundene bleiben, wo ihr Konto ist (account.json server).
+// Eigener Server im selben Home Assistant (Add-on „thalixcrypt Server“, 30.11.): Leitung nur innerhalb des Geräts.
+// 31.12.: nur noch mit dem Schalter own_server – vorher nahm ihn ein neues Zuhause von selbst; wer aus Versehen beide Add-ons
+// installiert hatte, bekam einen Code, den die App (thalixcrypt.de) nicht kennt. Verbundene bleiben, wo ihr Konto ist.
 const LOCAL_SERVER = (() => {
   try {
     const i = JSON.parse(fs.readFileSync('/share/thalixcrypt-server/info.json', 'utf8')) as {url?: string};
@@ -119,13 +134,23 @@ const LOCAL_SERVER = (() => {
 const ACC_SERVER = readJson<{server?: string}>('account.json');
 const SERVER = (
   opts.server ||
-  (LOCAL_SERVER && (!ACC_SERVER || ACC_SERVER.server === LOCAL_SERVER) ? LOCAL_SERVER : ACC_SERVER?.server) ||
+  ACC_SERVER?.server ||
+  (!ACC_SERVER && opts.own_server ? LOCAL_SERVER : '') ||
   'https://thalixcrypt.de'
 ).replace(/\/+$/, '');
 const OWN_SERVER = SERVER !== 'https://thalixcrypt.de';
 setServer(SERVER);
+if (!ACC_SERVER && opts.own_server && !opts.server && !LOCAL_SERVER) {
+  log('FEHLER: „Eigenen Server benutzen“ ist an, aber das Add-on „thalixcrypt Server“ läuft nicht. Bitte starten oder den Schalter ausschalten. / “Use own server” is on but the add-on “thalixcrypt Server” is not running.');
+  process.exit(1); // das Add-on versucht es nach 10 s erneut
+}
+// beide Add-ons da, Schalter aus → in der Verbinden-Mitteilung sagen, wie es mit dem eigenen Server geht
+const OWN_HINT = LOCAL_SERVER && !OWN_SERVER;
 // Besitzer = wer in der App „Verbinden“ getippt hat (pair.json, 1.16.0). allowed_users bleibt für Profis/alte Installationen.
-const OWNER = () => lc(readJson<{owner: string}>('pair.json')?.owner || '');
+// 31.12. (geprüfter Schlüssel, haPair.ts): s/c = Geheimnisse aus Link bzw. Code, gate = darf der Besitzer schon herein?
+// wait = noch nicht geprüft (nichts geht rein oder raus), ok = geprüft, old = ältere App ohne Prüfung; fehlt = Verbindung von früher
+type PairFile = {owner: string; at: number; s?: string; c?: string; gate?: 'wait' | 'ok' | 'old'; can?: boolean};
+const OWNER = () => lc(readJson<PairFile>('pair.json')?.owner || '');
 const ALLOWED = new Set<string>();
 // ---------- Familie (1.17.0, User 18.11., Entwurf docs/entwuerfe/zuhause-familie.png): der Besitzer lädt in der App ein
 // (members.json). Erlaubt = Besitzer + angenommene Einladungen + Formular „Erlaubte Nutzer“ (ohne vom Besitzer Entfernte).
@@ -136,6 +161,8 @@ let fam: FamFile = readJson<FamFile>('members.json') ?? {
   gone: [],
 };
 const saveFam = () => writeJson('members.json', fam);
+// Ansicht mit Prüf-Stand der Schlüssel (31.12., homeFamKey.ts)
+const famView = (f: FamFile, owner: string, to: string) => famViewRaw(f, owner, to, HA_MODE ? secretTag : undefined);
 function rebuildAllowed() {
   ALLOWED.clear();
   const ok = Object.entries(fam.m).filter(([, x]) => x.st === 'ok').map(([u]) => u);
@@ -159,7 +186,13 @@ const haNote = async (service: 'create' | 'dismiss', data: object) => {
     headers: {Authorization: 'Bearer ' + (process.env.SUPERVISOR_TOKEN || process.env.THX_HA_TOKEN), 'Content-Type': 'application/json'},
     body: JSON.stringify({notification_id: 'thalixcrypt_pair', ...data}),
     signal: AbortSignal.timeout(15000),
-  }).catch(e => log('Mitteilung in Home Assistant:', e?.message || e));
+  })
+    .then(res => {
+      if (!res.ok) {
+        log(`Mitteilung in Home Assistant: Fehler ${res.status}${res.status === 401 ? ' – Zugangsschlüssel (HA_TOKEN) wird abgelehnt / access token rejected' : ''}`);
+      }
+    })
+    .catch(e => log('Mitteilung in Home Assistant:', e?.cause?.code || e?.message || e));
 };
 // Sprache von Home Assistant (Einstellungen → System → Allgemein) für die Verbinden-Mitteilung; unbekannt → Deutsch + Englisch wie bisher
 async function haLang(): Promise<string> {
@@ -181,20 +214,25 @@ async function pairHome(): Promise<void> {
       continue;
     }
     const {code, secret} = p.data;
+    // 31.12.: zwei Geheimnisse, die der Server nie sieht – hinter „#“ im Link und als letzte 4 Zeichen des Codes
+    const s = randomLinkSecret();
+    const c = randomCode(4);
     // eigener Server: Link direkt in die App (die Seite /z/ liegt nur auf thalixcrypt.de)
     const link = OWN_SERVER ? `thalixcrypt://zuhause/${code}` : `${SERVER}/z/${code}`;
-    const pretty = code.slice(0, 3) + '-' + code.slice(3);
-    log(`Verbinden: Mitteilung „Mit thalixcrypt verbinden“ in Home Assistant – Link ${link} (Code ${pretty}).`);
+    const pretty = code.slice(0, 3) + '-' + code.slice(3) + '-' + c;
+    log(`Verbinden: Mitteilung „Mit thalixcrypt verbinden“ in Home Assistant – Link ${link} (Code ${pretty.slice(0, 7)}-…).`);
     const de = (await haLang()) === 'de';
     await haNote('create', !de ? {
       title: 'Connect with thalixcrypt',
-      message: `**[Open in thalixcrypt](${OWN_SERVER ? link : link + '?lang=en'})**\n\nTap the link on your phone – thalixcrypt opens and connects your home with your phone. ` +
-        `The link is valid for ${p.data.minutes} minutes and works once.\n\nNo app yet? [Get it here](https://thalixcrypt.de/home/setup)\n\nOn a computer? In thalixcrypt go to Home → “Enter code”: **${pretty}**`,
+      message: `**[Open in thalixcrypt](${OWN_SERVER ? link : link + '?lang=en'}#${s})**\n\nTap the link on your phone – thalixcrypt opens and connects your home with your phone. ` +
+        `The link is valid for ${p.data.minutes} minutes and works once.\n\nNo app yet? [Get it here](https://thalixcrypt.de/home/setup)\n\nOn a computer? In thalixcrypt go to Home → “Enter code”: **${pretty}**` +
+        (OWN_HINT ? '\n\nThis code is for thalixcrypt.de. Using your own server? Switch on “Use own server” in the configuration of the thalixcrypt add-on and restart it.' : ''),
     } : {
       title: 'Mit thalixcrypt verbinden',
-      message: `**[In thalixcrypt öffnen](${link})**\n\nTippe auf den Link – thalixcrypt öffnet sich und verbindet dein Zuhause mit deinem Handy. ` +
+      message: `**[In thalixcrypt öffnen](${link}#${s})**\n\nTippe auf den Link – thalixcrypt öffnet sich und verbindet dein Zuhause mit deinem Handy. ` +
         `Der Link gilt ${p.data.minutes} Minuten und nur einmal.\n\nKein Handy zur Hand? In thalixcrypt unter Zuhause → „Code eingeben“: **${pretty}**` +
-        `\n\n---\n\n**[Open in thalixcrypt](${OWN_SERVER ? link : link + '?lang=en'})** – tap to connect your home with your phone. Code: **${pretty}**`,
+        (OWN_HINT ? '\n\nDieser Code gilt für thalixcrypt.de. Du nutzt deinen eigenen Server? Dann schalte in der Konfiguration des Add-ons thalixcrypt „Eigenen Server benutzen“ ein und starte es neu.' : '') +
+        `\n\n---\n\n**[Open in thalixcrypt](${OWN_SERVER ? link : link + '?lang=en'}#${s})** – tap to connect your home with your phone. Code: **${pretty}**`,
     });
     for (;;) {
       await new Promise(r => setTimeout(r, 3000));
@@ -214,7 +252,7 @@ async function pairHome(): Promise<void> {
           break;
         }
         writeJson('account.json', {name: st.data.name, password, server: SERVER});
-        writeJson('pair.json', {owner: st.data.owner, at: Date.now()});
+        writeJson('pair.json', {owner: st.data.owner, at: Date.now(), s, c, gate: 'wait'} satisfies PairFile);
         NAME = st.data.name;
         ALLOWED.add(lc(st.data.owner));
         log(`Verbunden mit ${st.data.owner} – Konto „${NAME}“ angelegt.`);
@@ -323,11 +361,24 @@ async function main() {
   // bis jemand in Home Assistant das Skript „thalixcrypt: <name> wieder freigeben“ ausführt (Ereignis thalixcrypt_trust).
   const blocked = new Set<string>();
   const onTrustChange = (peer: string) => {
+    const x = fam.m[lc(peer)];
+    if (x?.chk) {
+      delete x.chk; // neuer Schlüssel → wieder ungeprüft; der Besitzer stößt die Prüfung von selbst neu an
+      fam = {...fam, v: fam.v + 1};
+      saveFam();
+    }
     if (HA_MODE && ALLOWED.has(lc(peer))) { // ohne Home Assistant (KI-Agent) gibt es keinen Freigabe-Weg → wie bisher
       blocked.add(lc(peer));
       trustAlarm(lc(peer)).catch(e => log('Schlüsselwechsel melden:', e?.message || e));
     }
   };
+  // ---------- Geprüfter Schlüssel beim Verbinden (31.12.): solange der Besitzer sich nicht ausgewiesen hat, ist die Tür zu.
+  let pairFile = readJson<PairFile>('pair.json');
+  const savePair = (x: Partial<PairFile>) => {
+    pairFile = {...(pairFile as PairFile), ...x};
+    writeJson('pair.json', pairFile);
+  };
+  const gated = (u: string) => HA_MODE && pairFile?.gate === 'wait' && lc(pairFile.owner) === u;
   // nach außen: alles an gesperrte Nutzer fällt weg (Stand, Meldungen, Lesebestätigungen …)
   const guarded = (tr: ReturnType<typeof e2eTransport>) => {
     const raw = tr.send.bind(tr);
@@ -335,10 +386,12 @@ async function main() {
       ...tr,
       rawSend: raw,
       send: ((to, id, payload, push) =>
-        blocked.has(lc(to)) ? Promise.resolve({ok: false, status: 403, error: 'trust'}) : raw(to, id, payload, push)) as typeof tr.send,
+        blocked.has(lc(to)) || gated(lc(to)) ? Promise.resolve({ok: false, status: 403, error: 'trust'}) : raw(to, id, payload, push)) as typeof tr.send,
     };
   };
-  const makeT = (tok: string) => guarded(e2eTransport(httpTransport(tok), tok, NAME, {onTrustChange, holdOnChange: false}));
+  // Prüfung 0.160: mit Home Assistant bei JEDEM Schlüsselwechsel sofort anhalten – vorher ging die nächste Nachricht (z. B. der
+  // ganze Stand) noch an den neuen Schlüssel, bevor gesperrt wurde. KI-Agent/Support haben keinen Freigabe-Weg → wie bisher.
+  const makeT = (tok: string) => guarded(e2eTransport(httpTransport(tok), tok, NAME, {onTrustChange, holdOnChange: HA_MODE}));
   let t = makeT(token);
   // Einmalig beim Umstieg auf 1.14.0: alte, nie bestätigte Wechsel gelten als bestätigt (sonst wären alle sofort ausgesperrt)
   if (!state.trustV) {
@@ -381,7 +434,7 @@ async function main() {
         continue;
       }
       if (contacts.has(u)) {
-        fam.m[u] = {r: x.r, st: 'ok', at: Date.now()};
+        fam.m[u] = {...x, req: undefined, st: 'ok', at: Date.now()};
         famMoved = true;
         log(`${u} hat die Einladung ins Zuhause angenommen (${x.r === 'msg' ? 'nur Meldungen' : 'Familie'}).`);
       } else if (!x.req) {
@@ -391,7 +444,7 @@ async function main() {
         log(s.ok ? `Einladung ins Zuhause an ${u} geschickt.` : `Einladung an ${u} nicht möglich: ${s.ok ? '' : s.error}`);
         if (s.ok && s.data.status === 'connected') {
           contacts.add(u);
-          fam.m[u] = {r: x.r, st: 'ok', at: Date.now()};
+          fam.m[u] = {...x, req: undefined, st: 'ok', at: Date.now()};
         }
       } else if (!out.has(u)) {
         fam.m[u] = {r: x.r, st: 'no', at: Date.now()};
@@ -427,7 +480,7 @@ async function main() {
       }
     }
     for (const u of contacts) {
-      if ((OPEN || ALLOWED.has(u)) && !state.greeted.includes(u) && opts?.greeting !== false) {
+      if ((OPEN || ALLOWED.has(u)) && !gated(u) && !state.greeted.includes(u) && opts?.greeting !== false) {
         // 03.12.: neue Konten sind gleich mit dem Support verbunden – deren Handy hat dann evtl. noch keine Schlüssel hochgeladen.
         // Darum erst nach geglücktem Senden abhaken; im offenen Modus wird es alle 20 s erneut versucht.
         if ((greetFail.get(u) ?? 0) >= 30) {
@@ -441,6 +494,9 @@ async function main() {
         writeJson('state.json', state);
         if (ha) {
           await sendState(u); // neuer Kontakt → der App gleich sagen, dass hier das Zuhause ist
+          if (fam.m[u]) {
+            await t.send(u, rid(), seal({t: 'ha-fam', f: famView(fam, ADMIN, u)}), false).catch(() => null); // startet die Schlüssel-Prüfung
+          }
         }
       }
     }
@@ -1434,7 +1490,8 @@ async function main() {
     } else if (todo.some(x => x.pl.bk)) {
       log('Update: Komplett-Sicherung vorher …');
       try {
-        await haCall({type: 'call_service', domain: 'hassio', service: 'backup_full', service_data: {name: `thalixcrypt vor Update ${new Date().toLocaleString('de-DE', {timeZone: tz})}`}}, 45 * 60e3);
+        // ohne Supervisor (Docker) sichert Home Assistant sich selbst
+        await haCall(dock ? {type: 'call_service', domain: 'backup', service: 'create', service_data: {}} : {type: 'call_service', domain: 'hassio', service: 'backup_full', service_data: {name: `thalixcrypt vor Update ${new Date().toLocaleString('de-DE', {timeZone: tz})}`}}, 45 * 60e3);
         log('Update: Sicherung fertig.');
         upd.bk = Date.now();
         saveUpd();
@@ -1641,9 +1698,9 @@ async function main() {
     writeJson('state.json', state);
     log(`Schlüssel von ${u} hat sich geändert – Befehle gesperrt bis zur Freigabe in Home Assistant.`);
     const msg = (text: string) => seal({t: 'msg', text, ts: Date.now()} as any);
-    await t.rawSend(u, rid(), msg(trText(
+    await t.sendNotice(u, rid(), msg(trText(
       `Dein Schlüssel hat sich geändert (neues Handy oder App neu installiert?). Zur Sicherheit nehme ich keine Befehle mehr von dir an, ` +
-      `bis jemand das in Home Assistant freigibt: Einstellungen → Automationen & Szenen → Skripte → „thalixcrypt: ${u} wieder freigeben“ → Ausführen.`, userLang(u))), true).catch(() => {});
+      `bis jemand das in Home Assistant freigibt: Einstellungen → Automationen & Szenen → Skripte → „thalixcrypt: ${u} wieder freigeben“ → Ausführen.`, userLang(u)))).catch(() => {});
     for (const o of ALLOWED) {
       if (o !== u && contacts.has(o)) {
         await send(o, `Achtung: Der Schlüssel von ${u} hat sich geändert. Bis zur Freigabe in Home Assistant nehme ich von ${u} keine Befehle an. ` +
@@ -1662,6 +1719,133 @@ async function main() {
     await send(u, 'Du bist wieder freigegeben – das Zuhause nimmt deine Befehle wieder an.');
     await sendState(u);
   }
+  // Prüf-Codes für „Verbindung prüfen“ (k 'r'): je Nutzer einer, 10 Min. gültig, steht nur in Home Assistant
+  const checkCodes = new Map<string, {code: string; till: number; at: number}>();
+  const provers = new Map<string, ReturnType<typeof homeProver>>();
+  const proverOf = (u: string) => {
+    let p = provers.get(u);
+    if (!p) {
+      p = homeProver((k: PairKind) => {
+        if (k === 'f') {
+          return fam.m[u]?.s ?? null; // Familienmitglied: Geheimnis vom Besitzer
+        }
+        if (k === 'r') {
+          const c = checkCodes.get(u);
+          return c && c.till > Date.now() ? c.code : null;
+        }
+        // Geheimnisse aus dem Verbinden gelten höchstens einen Tag; danach geht nur noch „Verbindung prüfen“ mit frischem Code
+        const f = pairFile && lc(pairFile.owner) === u && Date.now() - pairFile.at < 864e5 ? pairFile : null;
+        return (k === 'l' ? f?.s : f?.c) ?? null;
+      });
+      provers.set(u, p);
+    }
+    return p;
+  };
+  const checkNote = async (u: string, data: {title: string; message: string} | null) => {
+    await haCall({type: 'call_service', domain: 'persistent_notification', service: data ? 'create' : 'dismiss', service_data: {notification_id: 'thalixcrypt_check_' + u, ...(data ?? {})}}).catch(() => {});
+  };
+  const openGate = async (gate: 'ok' | 'old') => {
+    // „old“ behält die Geheimnisse: kommt die Prüfung einer langsamen App erst später an, klappt sie trotzdem noch
+    savePair(gate === 'ok' ? {gate, s: undefined, c: undefined} : {gate});
+    log(gate === 'ok' ? `Schlüssel von ${pairFile?.owner} geprüft – Zuhause freigegeben.` : `${pairFile?.owner} nutzt eine ältere App ohne Schlüssel-Prüfung – Zuhause freigegeben (nicht geprüft).`);
+    await syncContacts(); // jetzt erst Begrüßung + Stand
+    if (ha && pairFile) {
+      await sendState(pairFile.owner);
+    }
+  };
+  // Übergang: Apps vor 0.160 können sich nicht ausweisen. Meldet sich der Besitzer nach dem Verbinden 15 s lang nicht mit
+  // „ich kann prüfen“, gilt er als ältere App – mit Hinweis in Home Assistant. Später (Pflicht-Update) fällt das weg.
+  const OLD_APP_MS = 15e3;
+  let gateSince = 0;
+  const gateTick = async () => {
+    if (!pairFile || !gated(lc(pairFile.owner)) || pairFile.can || !contacts.has(lc(pairFile.owner))) {
+      return;
+    }
+    gateSince ||= Date.now();
+    if (Date.now() - gateSince < OLD_APP_MS) {
+      return;
+    }
+    const u = lc(pairFile.owner);
+    await openGate('old');
+    const de = (await haLang()) === 'de';
+    await checkNote(u, de
+      ? {title: 'thalixcrypt: verbunden, Schlüssel nicht geprüft', message: `Dein Zuhause ist mit **${pairFile.owner}** verbunden. Deine App-Version kann den Schlüssel noch nicht prüfen.\n\nSobald es ein Update gibt: in thalixcrypt Zuhause → Familie → „Verbindung prüfen“.\n\nBist du nicht ${pairFile.owner}? Dann stoppe das Add-on.`}
+      : {title: 'thalixcrypt: connected, key not verified', message: `Your home is connected with **${pairFile.owner}**. Your app version cannot verify the key yet.\n\nOnce there is an update: in thalixcrypt go to Home → Family → “Check connection”.\n\nNot ${pairFile.owner}? Then stop the add-on.`});
+  };
+  const pairIn = async (to: string, m: PairMsg) => {
+    const u = lc(to);
+    const reply = (p: PairMsg) => t.rawSend(to, rid(), seal({t: 'ha-pair', p}), false).catch(() => null);
+    if (m.a === 'hi') {
+      if (gated(u) && !pairFile?.can) {
+        savePair({can: true}); // neue App: ab jetzt geht es nur noch mit Prüfung weiter
+      }
+      return;
+    }
+    if (m.a === 'ask') {
+      if (gated(u) && !pairFile?.can) {
+        savePair({can: true});
+      }
+      const old = checkCodes.get(u);
+      if (!old || Date.now() - old.at > 20e3) { // höchstens alle 20 s ein neuer Code
+        const code = randomCode(6);
+        checkCodes.set(u, {code, till: Date.now() + 10 * 60e3, at: Date.now()});
+        proverOf(u).reset('r');
+        const show = code.slice(0, 3) + '-' + code.slice(3);
+        const de = (await haLang()) === 'de';
+        await checkNote(u, de
+          ? {title: 'thalixcrypt: Verbindung prüfen', message: `Prüf-Code für **${to}**: **${show}**\n\nTippe ihn in thalixcrypt ein. Er gilt 10 Minuten. Du hast das nicht angefordert? Dann gib den Code niemandem.`}
+          : {title: 'thalixcrypt: check connection', message: `Check code for **${to}**: **${show}**\n\nEnter it in thalixcrypt. It is valid for 10 minutes. You didn’t request this? Then don’t share the code with anyone.`});
+        log(`Prüf-Code für ${to} steht in Home Assistant.`);
+      }
+      await reply({a: 'shown'});
+      return;
+    }
+    if (m.a === 'y1') {
+      const f = await t.fingerprint(to);
+      if (f) {
+        await reply(proverOf(u).y1(m, {home: NAME, owner: u, hk: f.mine, ok: f.theirs}));
+      }
+      return;
+    }
+    if (m.a === 'fin') {
+      const r = proverOf(u).fin(m);
+      if (r.a === 'ok') {
+        // Prüfung 0.160: erst genau DEN Schlüssel festhalten, für den der Beweis gilt, dann antworten. Schiebt der Server jetzt noch
+        // einen anderen unter, geht die Antwort nicht raus, der Nutzer ist gesperrt und die Tür bleibt zu.
+        const key = proverOf(u).provenKey(m.k);
+        const good = !!key && (await t.setVerified(to, true, key).catch(() => false));
+        if (good) {
+          await reply(r); // vor dem Öffnen: bis dahin nimmt die App noch keinen Stand an
+        }
+        const tr = await t.trust(to).catch(() => null);
+        if (!good || blocked.has(u) || !tr?.verified || tr.changed) {
+          log(`Prüfung mit ${to}: Schlüssel wurde währenddessen getauscht – nicht freigegeben.`);
+          return;
+        }
+        checkCodes.delete(u);
+        await checkNote(u, null);
+        if (gated(u)) {
+          await openGate('ok');
+        } else if (pairFile && lc(pairFile.owner) === u && pairFile.gate !== 'ok') {
+          savePair({gate: 'ok', s: undefined, c: undefined});
+        }
+        const f = fam.m[u] && !fam.m[u].chk ? famProven(fam, u) : null;
+        if (f) {
+          fam = f;
+          saveFam();
+          for (const x of new Set([ADMIN, u])) {
+            if (x && contacts.has(x)) {
+              await t.send(x, rid(), seal({t: 'ha-fam', f: famView(fam, ADMIN, x)}), false).catch(() => null);
+            }
+          }
+        }
+        log(`Verbindung mit ${to} geprüft.`);
+      } else {
+        await reply(r);
+        log(`Prüfung mit ${to} fehlgeschlagen.`);
+      }
+    }
+  };
   let lastScan: Found[] = [];
   let scanning = false;
   const shown = (): ScanResult['items'] => lastScan.map(({host: _h, domain: _d, flowId: _f, model: _m, ...r}) => r);
@@ -2163,7 +2347,11 @@ async function main() {
       return;
     }
     // 31.12.: ist die Art einmal festgelegt, ändert sie nur noch der Verwalter (sonst zählt eine Tür still nicht mehr für die Alarmanlage)
-    const r = d.set && from !== ADMIN ? {...r0, k: undefined} : r0;
+    // 1.28.0 (Prüfung 0.160): dasselbe gilt für Name und Raum – der Name ändert auch die Kennung in Home Assistant
+    if (d.set && from !== ADMIN) {
+      return;
+    }
+    const r = r0;
     let area = r.area;
     if (r.newArea) {
       const a = await haCall({type: 'config/area_registry/create', name: r.newArea}).catch(() => null);
@@ -2429,10 +2617,22 @@ async function main() {
   };
 
   const errSent = new Map<string, number>(); // wann zuletzt „Home Assistant nicht erreichbar“ an wen
-  const sendState = async (to: string) => {
+  // 01.01.2027: Messwerte (Strom, Temperatur …) ändern sich bei manchen ständig → nach dem Schließen der App lagen 50–70 Stände
+  // (über 1 MB) auf dem Server. Live jetzt: an/aus, offen/zu sofort, reine Zahlen höchstens alle 15 s, Unverändertes gar nicht.
+  const LIVE_NUM_MS = 15e3;
+  const liveSent = new Map<string, {all: string; shape: string; at: number}>();
+  const sendState = async (to: string, live = false) => {
     try {
       const st = await snapshot();
-      await t.send(to, rid(), seal({t: 'ha-state', s: {...st, items: [...st.items, ...peopleItems(to)]}}), false);
+      const items = [...st.items, ...peopleItems(to)];
+      const all = JSON.stringify(items);
+      const shape = all.replace(/-?\d+(\.\d+)?/g, '#');
+      const last = liveSent.get(to);
+      if (live && last && (last.all === all || (last.shape === shape && Date.now() - last.at < LIVE_NUM_MS))) {
+        return;
+      }
+      await t.send(to, rid(), seal({t: 'ha-state', s: {...st, items}}), false);
+      liveSent.set(to, {all, shape, at: Date.now()});
     } catch (e: any) {
       log('Stand für die App nicht verfügbar:', e?.message || e);
       // App bekommt einen klaren Hinweis statt nur „keine Antwort“ (24.11.); höchstens alle 20 s je Nutzer
@@ -2582,8 +2782,9 @@ async function main() {
       for (const [u, until] of watchers) {
         if (until < now) {
           watchers.delete(u);
+          liveSent.delete(u);
         } else {
-          await sendState(u);
+          await sendState(u, true);
         }
       }
     }, 1500);
@@ -3020,34 +3221,64 @@ async function main() {
   // ---------- Alarmo (24.12., Nutzer-Mail, Entwurf docs/entwuerfe/thermostat-alarmo.png Bild 3–5): gibt es in Home Assistant die
   // Alarmanlage „Alarmo“, steuert das Schild sie statt unserer eigenen (sonst gäbe es zwei). Löst Alarmo aus, bekommt die Familie
   // unseren Vollbild-Alarm; Sirenen steuert Alarmo selbst. Der Code (falls Alarmo einen will) geht nur durch und wird nicht gespeichert.
-  const codeFails = new Map<string, {n: number; till: number}>(); // 31.12.: Bremse gegen Durchprobieren des Alarmo-Codes, je Nutzer
+  // 31.12.: Bremse gegen Durchprobieren des Alarmo-Codes, je Nutzer: 5 falsche → 10 Min. Pause, 15 am Tag → bis zum nächsten Tag.
+  // Prüfung 0.160: Alarmo meldet einen falschen Code NICHT als Fehler (nur im Protokoll) → am Zustand ablesen. Zurückgesetzt wird
+  // nur nach einem richtigen Code, nicht nach Scharfschalten ohne Code (sonst ließ sich die Bremse beliebig aufheben).
+  const codeFails = new Map<string, {n: number; till: number; day: number; since: number}>();
+  let alarmoWhy = {at: 0, open: false}; // zuletzt gemeldet: alarmo_failed_to_arm
   const alarmoSet = async (on: boolean, by: string, m: ArmMode = 'away', code?: string) => {
     const id = alarmoId();
     if (!id) {
       return;
     }
-    const cf = codeFails.get(by);
-    if (cf && cf.till < Date.now()) {
+    const now = Date.now();
+    let cf = codeFails.get(by);
+    if (cf && now - cf.since > 864e5) {
       codeFails.delete(by);
-    } else if (code && cf && cf.n >= 5) {
+      cf = undefined;
+    }
+    if (code && cf && (cf.till > now || cf.day >= 15)) {
       log(`Alarmo-Code von ${by}: zu viele falsche Versuche, Pause.`);
-      cmdErr(by, 'cmd', 'thx.alarm', 'Zu viele falsche Codes – bitte 10 Minuten warten');
+      cmdErr(by, 'cmd', 'thx.alarm', cf.day >= 15 ? 'Zu viele falsche Codes – heute nicht mehr möglich' : 'Zu viele falsche Codes – bitte 10 Minuten warten');
       return;
     }
     const sv = !on ? 'alarm_disarm' : m === 'home' ? 'alarm_arm_home' : m === 'night' ? 'alarm_arm_night' : 'alarm_arm_away';
+    const before = alarmoState();
+    const reached = () => (alarmoState() === 'disarmed') !== on;
+    let err = '';
     try {
       await haCall({type: 'call_service', domain: 'alarm_control_panel', service: sv, service_data: {entity_id: id, ...(code ? {code} : {})}});
-      codeFails.delete(by);
-      log(`Alarmo ${on ? `scharf (${m})` : 'unscharf'} von ${by}.`); // ohne Code
+      for (let i = 0; i < 20 && !reached(); i++) {
+        await new Promise(r => setTimeout(r, 200)); // Alarmo schaltet sofort um; bleibt es aus, hat es abgelehnt
+      }
     } catch (e: any) {
-      log(`Alarmo ${on ? 'scharf' : 'unscharf'} von ${by} ging nicht: ${e?.message || e}`);
-      const wrong = /code/i.test(String(e?.message || ''));
-      if (wrong && code) {
-        codeFails.set(by, {n: (codeFails.get(by)?.n ?? 0) + 1, till: Date.now() + 10 * 60e3});
+      err = String(e?.message || e);
+    }
+    if (!err && reached()) {
+      if (code && alarmoNeedsCode(on) && (before === 'disarmed') === on) {
+        codeFails.delete(by); // Code war nötig und hat etwas bewirkt → er stimmt
       }
-      if (ALLOWED.has(by)) {
-        cmdErr(by, 'cmd', 'thx.alarm', wrong ? 'Code falsch' : String(e?.message || e));
+      log(`Alarmo ${on ? `scharf (${m})` : 'unscharf'} von ${by}.`); // ohne Code
+      return;
+    }
+    const open = on && alarmoWhy.open && alarmoWhy.at >= now;
+    const wrong = !open && (/code/i.test(err) || (!err && (!!code || alarmoNeedsCode(on))));
+    log(`Alarmo ${on ? 'scharf' : 'unscharf'} von ${by} ging nicht: ${err || (open ? 'noch etwas offen' : wrong ? 'Code falsch' : 'abgelehnt')}`);
+    if (wrong && code) {
+      const f = codeFails.get(by) ?? {n: 0, till: 0, day: 0, since: now};
+      f.n++;
+      f.day++;
+      if (f.n >= 5) {
+        f.n = 0;
+        f.till = now + 10 * 60e3;
+        if (by !== ADMIN && ADMIN && contacts.has(ADMIN)) {
+          send(ADMIN, `Achtung: ${by} hat 5-mal einen falschen Alarm-Code eingegeben.`).catch(() => null);
+        }
       }
+      codeFails.set(by, f);
+    }
+    if (ALLOWED.has(by)) {
+      cmdErr(by, 'cmd', 'thx.alarm', wrong ? 'Code falsch' : open ? 'Es ist noch etwas offen' : err || 'Alarmo hat abgelehnt');
     }
   };
   // Zustand von Alarmo hat sich geändert: ausgelöst → unser Vollbild-Alarm (ohne eigene Sirene), unscharf → laufende Alarme beenden
@@ -3315,6 +3546,7 @@ async function main() {
         ws.send(JSON.stringify({id: ++haId, type: 'subscribe_events', event_type: 'thalixcrypt_arm'}));
         ws.send(JSON.stringify({id: ++haId, type: 'subscribe_events', event_type: 'thalixcrypt_trust'}));
         ws.send(JSON.stringify({id: ++haId, type: 'subscribe_events', event_type: 'thalixcrypt_heard'}));
+        ws.send(JSON.stringify({id: ++haId, type: 'subscribe_events', event_type: 'alarmo_failed_to_arm'}));
         ws.send(JSON.stringify({id: ++haId, type: 'subscribe_events', event_type: 'zha_event'})); // Knopfdruck beim Test nach dem Koppeln (23.12.)
         for (const u of blocked) {
           trustAlarm(u).catch(() => {}); // Hinweis + Skript in HA anlegen (falls beim Wechsel HA nicht verbunden war)
@@ -3365,6 +3597,8 @@ async function main() {
         if (blocked.has(u)) {
           await trustOk(u);
         }
+      } else if (m.type === 'event' && m.event?.event_type === 'alarmo_failed_to_arm') {
+        alarmoWhy = {at: Date.now(), open: m.event.data?.reason === 'open_sensors'};
       } else if (m.type === 'event' && m.event?.event_type === 'thalixcrypt_heard') {
         // Knopf in HA (z. B. Orb-Taste 2, 23.11.): {by?} – „Hab's gehört“ für eine laufende Durchsage
         await sayHeard('orb', String(m.event.data?.by || 'Knopf zu Hause').slice(0, 40));
@@ -3394,7 +3628,7 @@ async function main() {
   };
 
   // ---------- Schnittstelle für das Hermes-Plugin (nur 127.0.0.1, mit Schlüssel)
-  type Ev = {seq: number; id: string; from: string; text: string; ts: number};
+  type Ev = {seq: number; id: string; from: string; text: string; ts: number; media?: {photo?: PhotoRef; att?: AttRef}};
   const events: Ev[] = [];
   let seq = 0;
   let waiters: (() => void)[] = [];
@@ -3482,6 +3716,46 @@ async function main() {
           }
           return reply(res, 200, {ok: true, id: ids[0]});
         }
+        // Bild/Datei an einen anderen Kontakt weitergeben (31.12., Support-Konto → Betreiber): im Fotofach liegt sie verschlüsselt
+        // und nur für dieses Konto → abholen und unverändert (gleicher Schlüssel) für den Empfänger neu ablegen
+        if (req.method === 'POST' && url.pathname === '/forward' && OPEN) {
+          let raw = '';
+          for await (const c of req) {
+            raw += c;
+            if (raw.length > 200000) {
+              return reply(res, 413, {error: 'too_large'});
+            }
+          }
+          let b: {to?: string; text?: string; media?: Ev['media']};
+          try {
+            b = JSON.parse(raw) || {};
+          } catch {
+            return reply(res, 400, {error: 'bad_json'});
+          }
+          const to = lc(String(b.to || ''));
+          const text = String(b.text || '').trim().slice(0, 2000);
+          const ref = b.media?.photo || b.media?.att;
+          if (!text || !ref || !/^[A-Za-z0-9_-]{24}$/.test(String(ref.id))) {
+            return reply(res, 400, {error: ref ? 'too_big' : 'empty'}); // 32 Zeichen = große Datei
+          }
+          if (!contacts.has(to)) {
+            return reply(res, 409, {error: 'not_contact'});
+          }
+          const old = await call<{data: string}>('/api/blobs/' + ref.id, {}, token, 60000);
+          if (!old.ok) {
+            return reply(res, old.status === 404 ? 410 : 502, {error: 'blob_' + old.error});
+          }
+          const up = await call<{id: string}>('/api/blobs', {method: 'POST', body: JSON.stringify({data: old.data.data, to: [to]})}, token, 60000);
+          if (!up.ok) {
+            return reply(res, 502, {error: 'upload_' + up.error});
+          }
+          const sent = await send(to, text, b.media?.photo ? {photo: {...b.media.photo, id: up.data.id, c: text}} : {att: {...(b.media!.att as AttRef), id: up.data.id}});
+          if (!sent) {
+            return reply(res, 502, {error: 'send_failed'});
+          }
+          call('/api/blobs/' + ref.id + '/done', {method: 'POST'}, token).catch(() => null);
+          return reply(res, 200, {ok: true, id: sent});
+        }
         reply(res, 404, {error: 'not_found'});
       })
       .listen(API_PORT, '127.0.0.1', () => log(`Schnittstelle für den KI-Agenten bereit (127.0.0.1:${API_PORT}).`));
@@ -3501,6 +3775,15 @@ async function main() {
   }
   connectHa();
   sound?.start();
+  if (HA_MODE && pairFile?.gate === 'wait') {
+    const iv = setInterval(() => {
+      if (pairFile?.gate !== 'wait') {
+        clearInterval(iv);
+        return;
+      }
+      gateTick().catch(e => log('Verbinden:', e?.message || e));
+    }, 3000);
+  }
   if (HA_MODE) {
     // Amtliche Warnungen (06.12.): kurz nach dem Start, dann alle 5 Minuten (Änderungen der Sensoren lösen es sofort aus)
     setTimeout(soonWarnings, 30e3);
@@ -3509,6 +3792,7 @@ async function main() {
 
   // ---------- Nachrichten abholen
   let rev: number | null = null;
+  const needTold = new Map<string, number>();
   const goneTold = new Map<string, number>(); // ha-gone höchstens 1× pro Stunde und Person
   let lastKeys = Date.now();
   for (;;) {
@@ -3531,7 +3815,13 @@ async function main() {
           if (ALLOWED.has(from) && !blocked.has(from) && c && (await t.trust(from).catch(() => null))?.changed) {
             onTrustChange(from); // Hook kam nicht (z. B. Wechsel vor dem Neustart) → hier nachholen
           }
-          const ok = HA_MODE && env.e2e && ALLOWED.has(from) && !blocked.has(from);
+          if (HA_MODE && env.e2e && ALLOWED.has(from) && !blocked.has(from) && c?.t === 'ha-pair') {
+            await pairIn(env.from, c.p);
+          } else if (gated(from) && pairFile?.can && c?.t?.startsWith('ha-') && Date.now() - (needTold.get(from) ?? 0) > 10e3) {
+            needTold.set(from, Date.now()); // Nachhol-Weg: App hat die Prüfung abgebrochen → sagt ihr, dass sie noch fehlt
+            await t.rawSend(env.from, rid(), seal({t: 'ha-pair', p: {a: 'need'}}), false).catch(() => null);
+          }
+          const ok = HA_MODE && env.e2e && ALLOWED.has(from) && !blocked.has(from) && !gated(from);
           const full = ok && canControl(from); // „Nur Meldungen“ (1.17.0) sieht, steuert aber nichts
           if (HA_MODE && env.e2e && !ALLOWED.has(from) && fam.gone.includes(from) && c?.t?.startsWith('ha-') && Date.now() - (goneTold.get(from) ?? 0) > 3600e3) {
             goneTold.set(from, Date.now()); // Nachhol-Weg: wer entfernt wurde und noch fragt, erfährt es erneut
@@ -3737,6 +4027,8 @@ async function main() {
               fam = next;
               saveFam();
               if (c.s.del) {
+                state.greeted = state.greeted.filter(x => x !== c.s.u); // neu eingeladen → wieder Begrüßung, Stand und Prüfung
+                writeJson('state.json', state);
                 log(`${c.s.u} aus dem Zuhause entfernt (von ${from}).`);
                 if (contacts.has(c.s.u)) {
                   await t.send(c.s.u, rid(), seal({t: 'ha-gone'}), false).catch(() => null);
@@ -3754,6 +4046,9 @@ async function main() {
               }
               peopleChanged();
               await syncContacts();
+              if (!c.s.del && contacts.has(c.s.u) && ALLOWED.has(c.s.u)) {
+                await t.send(c.s.u, rid(), seal({t: 'ha-fam', f: famView(fam, ADMIN, c.s.u)}), false).catch(() => null);
+              }
             }
             await t.send(env.from, rid(), seal({t: 'ha-fam', f: famView(fam, ADMIN, from)}), false);
           }
@@ -3867,10 +4162,10 @@ async function main() {
             delete state.avatarSent[from]; // Kontakt hat mein Profilbild nicht → beim nächsten Abgleich erneut schicken
             await syncAvatar();
           }
-          if (c?.t === 'msg' && (OPEN || ALLOWED.has(from)) && !blocked.has(from) && c.text) {
+          if (c?.t === 'msg' && (OPEN || ALLOWED.has(from)) && !blocked.has(from) && !gated(from) && c.text) {
             log(`Nachricht von ${env.from}.`);
             await t.send(env.from, rid(), seal({t: 'read', ids: [env.id]}), false); // zwei Haken beim Absender
-            pushEvent({id: env.id, from: lc(env.from), text: c.text, ts: c.ts || Date.now()});
+            pushEvent({id: env.id, from: lc(env.from), text: c.text, ts: c.ts || Date.now(), ...(OPEN && (c.photo || c.att) ? {media: c.photo ? {photo: c.photo} : {att: c.att}} : {})});
             if (HA_MODE && c.text.trim().toLowerCase() === 'sperren' && canControl(from)) { // „Nur Meldungen“ steuert nichts (Sicherheitsprüfung 19.11.)
               await blockNew(env.from);
             }

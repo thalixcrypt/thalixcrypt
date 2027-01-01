@@ -59,6 +59,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var launchOptions: [UIApplication.LaunchOptionsKey: Any] = [:]
     if let url = connectionOptions.urlContexts.first?.url {
       launchOptions[.url] = url
+    } else if let act = connectionOptions.userActivities.first(where: { $0.activityType == NSUserActivityTypeBrowsingWeb }) {
+      // Universal Link (0.160): https://thalixcrypt.de/z/… bzw. /p/… hat die App gestartet
+      launchOptions[.userActivityDictionary] = [
+        UIApplication.LaunchOptionsKey.userActivityType: act.activityType,
+        "UIApplicationLaunchOptionsUserActivityKey": act,
+      ] as [AnyHashable: Any]
     }
     factory.startReactNative(withModuleName: "cipher", in: window, launchOptions: launchOptions)
   }
@@ -75,6 +81,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   // App wird verlassen (App-Übersicht, Home, Sperre): Deckblatt drüber, bevor iOS das Vorschaubild macht (0.132)
   func sceneWillResignActive(_ scene: UIScene) {
     PrivacyCover.show(in: window)
+  }
+
+  // Universal Link (0.160) geöffnet, während die App läuft
+  func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+    RCTLinkingManager.application(UIApplication.shared, continue: userActivity, restorationHandler: { _ in })
   }
 
   // Link geöffnet, während die App läuft

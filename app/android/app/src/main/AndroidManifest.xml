@@ -73,6 +73,7 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" android:host="thalixcrypt.de" android:pathPrefix="/p/" />
             <data android:scheme="https" android:host="thalixcrypt.de" android:pathPrefix="/z/" />
+            <data android:scheme="https" android:host="thalixcrypt.de" android:pathPrefix="/i/" /> <!-- Einladung, Familien-Link mit Geheimnis hinter # (31.12.) -->
         </intent-filter>
         <!-- Prüf-Links (0.19): thalixcrypt://pruefen/<absender>/<code> -->
         <intent-filter>

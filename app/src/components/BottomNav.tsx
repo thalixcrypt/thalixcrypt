@@ -14,7 +14,7 @@ import {homeFirst, useAreas, type Areas} from '../lib/uiPrefs';
 import {firstTip} from './FirstTip';
 import {useAppState} from '../state/AppState';
 import Avatar from './Avatar';
-import {useHome, unseenUpd} from '../home/homeStore';
+import {currentHomeBot, useHome, unseenUpd} from '../home/homeStore';
 
 // Leiste unten (0.34, User-Entwurf 12.10.): Chats · Anrufe · Kontakte · Info „i“ (Kamera entfällt – Fotos über „+“ im Chat).
 // secret = aus dem Geheimen Bereich (lila): Anrufe/Kontakte zeigen dann nur, was zum Geheimen Bereich gehört.
@@ -65,7 +65,7 @@ export default function BottomNav({accent = colors.neonGreen, active = 'chats', 
       return;
     }
     // erster Tipp: kurze Erklärung statt Öffnen (02.11.)
-    if ((key === 'notes' || key === 'vault' || key === 'home') && firstTip(key, {current: slotRefs.current[key]})) {
+    if ((key === 'notes' || key === 'vault' || (key === 'home' && !currentHomeBot())) && firstTip(key, {current: slotRefs.current[key]})) {
       return;
     }
     // tab: Wechsel über die Leiste ohne Schiebe-Animation (27.10., User: Leiste sprang beim Wechseln mit)

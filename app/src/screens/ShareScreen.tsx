@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Djordje Pavlovic
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {View, Text, Pressable, StyleSheet, ScrollView, TextInput, KeyboardAvoidingView} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
@@ -27,7 +27,20 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Share'>;
 // Gemischt (13.11., User: geheime Gruppe + offener Chat gleichzeitig ging nicht): nach der PIN stehen unter dem
 // Geheimen auch die offenen Chats (grün) – jeder Chat bekommt die Nachricht in seinem eigenen Bereich.
 // Tastatur: KeyboardAvoidingView „padding“ auch auf Android (Edge-to-Edge schiebt selbst nichts hoch).
-export default function ShareScreen({route, navigation}: Props) {
+// 29.12.: neu geteilt, während noch eine alte Teilen-Seite offen war → alter Text und alte Auswahl blieben stehen.
+// Darum pro Teilen (share.id) eine frische Seite.
+export default function ShareScreen(props: Props) {
+  return <ShareBody key={props.route.params.share.id} {...props} />;
+}
+
+function ShareBody({route, navigation}: Props) {
+  const alive = useRef(true); // schon durch ein neues Teilen ersetzt → dieses nicht abräumen und nicht weiterspringen
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const {share, secret} = route.params;
   const insets = useSafeAreaInsets();
   const {openChats, secretChats, messenger} = useAppState();
@@ -122,6 +135,9 @@ export default function ShareScreen({route, navigation}: Props) {
       sendAll([c.id])
         .catch(() => {})
         .finally(() => {
+          if (!alive.current) {
+            return;
+          }
           clearShare();
           setBusy(false);
           navigation.replace('Conversation', {chat: c, secret: c.area === 'secret'});
@@ -133,6 +149,9 @@ export default function ShareScreen({route, navigation}: Props) {
     sendAll(ids)
       .catch(() => {})
       .finally(() => {
+        if (!alive.current) {
+          return;
+        }
         clearShare();
         setBusy(false);
         setDone(ids.length);

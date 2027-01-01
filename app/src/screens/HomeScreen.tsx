@@ -11,6 +11,7 @@ import {t, dateLocale, decimal, getLang} from '../lib/i18n';
 import ThemeBg from '../components/ThemeBg';
 import {BOTTOM_NAV_SPACE} from '../components/BottomNav';
 import {useAppState} from '../state/AppState';
+import {useNeedCheck} from '../home/homeProve';
 import {useHome, forgetHomeBot, homeBotAge, setHomeBot, setHomeHidden, setHomeScan, setHomePeople, clearHomeNotice, clearHomeErr, famPending, markNotesSeen, unseenNotes, unseenUpd, activeWarns, markWarnRead, markUpdSeen, sayPendingOut, monChange, monResend, updChange, updResend, clearHomeFlow, setHomeSndOut, type HomePerson} from '../home/homeStore';
 import {FlowSheet, SensorSheet, ZbPairSheet, type SensorKind} from '../components/HomeSetup';
 import type {FlowVal} from '../home/haSetup';
@@ -41,6 +42,7 @@ import {navRef} from '../navigation/navRef';
 import {openGuide, openHelp} from '../lib/help';
 import {isSupport} from '../lib/support';
 import NotifCard from '../components/NotifCard';
+import HomeJoinCards from '../components/HomeJoinCard';
 import HomeFirstSteps, {useFirstSteps} from '../components/HomeFirstSteps';
 import AuthLostCard from '../components/AuthLostCard';
 import {getUserCount} from '../state/serverApi';
@@ -61,6 +63,8 @@ const ago = (ms: number) => {
   return txt.replace(/ /g, ' ');
 };
 
+// Absagen der Alarmanlage in Klartext (kommen fertig vom Zuhause, hier nur übersetzen)
+const ALARM_ERR = /^(Zu viele falsche Codes|Es ist noch etwas offen|Alarmo hat abgelehnt)/;
 let lastHumans: number | null = null; // bleibt beim Wechsel der Seiten erhalten
 
 export default function HomeScreen() {
@@ -69,6 +73,7 @@ export default function HomeScreen() {
   const {openChats, messenger, username, nameOf} = useAppState();
   const homeAll = useHome();
   const steps = useFirstSteps(username.toLowerCase());
+  const needCheck = useNeedCheck();
   const {bot, st, got, hidden, scan, scanAt, people, net: netDevs, rules, rc, offer, keyChanged, fam, welcome, gone, notes, say, sayOut, err, mon, updv, zb, zbAt, flow, flowAt, auto, edit} = homeAll;
   const unseen = unseenNotes(homeAll);
   // neue Updates (Pi-hole, FRITZ!OS) → Zahl auf Netzwerk, weg sobald die Netzwerk-Seite offen war (01.12.); mit Bereich
@@ -169,6 +174,16 @@ export default function HomeScreen() {
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focused, bot, hasRules]);
+  // dasselbe für die Familie (31.12.): sonst fehlt nach dem ersten Verbinden die Familie-Taste
+  const hasFam = !!fam;
+  useEffect(() => {
+    if (!focused || !bot || hasFam) {
+      return;
+    }
+    const id = setInterval(() => messenger.sendHome(bot, {t: 'ha-fam-req'}), 8000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focused, bot, hasFam]);
   const askRules = () => {
     if (bot) {
       messenger.sendHome(bot, {t: 'ha-rules-req'}); // bei jedem Öffnen = Nachhol-Weg
@@ -488,6 +503,8 @@ export default function HomeScreen() {
         <Text style={[styles.errTitle, {flex: 1}]}>
           {cmdErr.m === 'Code falsch'
             ? t('Code falsch')
+            : cmdErr.m && ALARM_ERR.test(cmdErr.m)
+            ? t('Befehl hat nicht geklappt')
             : cmdErr.e === 'deny'
             ? cmdErr.n ? t('{name} darf nicht geschaltet werden', {name: cmdErr.n}) : t('Befehl abgelehnt')
             : cmdErr.n ? t('{name} hat nicht reagiert', {name: cmdErr.n}) : t('Befehl hat nicht geklappt')}
@@ -501,7 +518,9 @@ export default function HomeScreen() {
           ? t('Der Code für Alarmo stimmt nicht. Halte das Schild noch einmal 3 Sek. und gib den Code erneut ein.')
           : cmdErr.e === 'deny'
           ? t('Dein Zuhause hat den Befehl abgelehnt. „Nur Meldungen“ kann nichts schalten.')
-          : (cmdErr.m?.startsWith('Zu viele falsche Codes') ? t(cmdErr.m) + '. ' : cmdErr.m ? t('Home Assistant meldet: {m}', {m: /[.!?]$/.test(cmdErr.m) ? cmdErr.m : cmdErr.m + '.'}) + ' ' : '') + t('Ist das Gerät eingesteckt bzw. eingeschaltet?')}
+          : cmdErr.m && ALARM_ERR.test(cmdErr.m)
+          ? t(cmdErr.m) + '.'
+          : (cmdErr.m ? t('Home Assistant meldet: {m}', {m: /[.!?]$/.test(cmdErr.m) ? cmdErr.m : cmdErr.m + '.'}) + ' ' : '') + t('Ist das Gerät eingesteckt bzw. eingeschaltet?')}
       </Text>
     </View>
   ) : null;
@@ -1002,6 +1021,9 @@ export default function HomeScreen() {
         refreshControl={<RefreshControl refreshing={false} onRefresh={rulesOpen ? askRules : ask} tintColor={colors.neonGreen} />}>
         <AuthLostCard style={styles.authLost} onLoggedOut={() => (navigation as {reset: (s: object) => void}).reset({index: 0, routes: [{name: 'Onboarding'}]})} />
         {steps ? null : <NotifCard style={styles.authLost} />}
+        <View style={styles.joinWrap}>
+          <HomeJoinCards />
+        </View>
         {outOpen ? (
           <>
             <Pressable style={styles.catHead} onPress={() => setOutOpen(false)} hitSlop={8} accessibilityLabel={t('Zurück')}>
@@ -1213,6 +1235,15 @@ export default function HomeScreen() {
                 </Pressable>
                 <Pressable onPress={clearHomeNotice} hitSlop={8}>
                   <Text style={[styles.connText, styles.link, {marginTop: 10, textAlign: 'center'}]}>{t('Später')}</Text>
+                </Pressable>
+              </View>
+            ) : null}
+            {needCheck && needCheck.toLowerCase() === bot.toLowerCase() ? (
+              <View style={[styles.card, {borderColor: colors.warning, borderWidth: 1, padding: 14, marginBottom: 10}]}>
+                <Text style={[styles.liText, styles.warn]}>{t('Verbindung noch nicht geprüft')}</Text>
+                <Text style={styles.emptyText}>{t('Bis der Schlüssel geprüft ist, zeigt dein Zuhause nichts an. Dafür brauchst du kurz einen Code aus Home Assistant.')}</Text>
+                <Pressable style={({pressed}) => [styles.pairBtn, pressed && styles.pressed]} onPress={() => navRef.isReady() && navRef.navigate('HomeCheck')}>
+                  <Text style={styles.pairBtnText}>{t('Jetzt prüfen')}</Text>
                 </Pressable>
               </View>
             ) : null}
@@ -2362,6 +2393,7 @@ const styles = StyleSheet.create({
   helpPill: {alignSelf: 'center', marginTop: 12, marginBottom: 4},
   helpLeft: {marginTop: 4, marginBottom: 12},
   newHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
+  joinWrap: {marginHorizontal: -14},
   authLost: {marginHorizontal: 0, marginTop: 4},
   container: {flex: 1, backgroundColor: colors.background},
   title: {color: colors.textPrimary, fontSize: 31, fontWeight: '800', letterSpacing: -0.8, paddingHorizontal: 16, marginTop: 6, marginBottom: 2},

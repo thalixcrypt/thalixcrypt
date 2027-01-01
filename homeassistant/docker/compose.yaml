@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Djordje Pavlovic
+# thalixcrypt für Home Assistant im Docker-Container
+# Start und Update: docker compose up -d --build     Protokoll: docker compose logs -f
+services:
+  thalixcrypt:
+    build: .
+    image: thalixcrypt-home
+    container_name: thalixcrypt
+    restart: unless-stopped
+    init: true
+    network_mode: host # Gerätesuche, Radios und Ping brauchen das Heimnetz. Aus dem Internet ist nichts erreichbar; für Alarm-Töne holen sich die Radios die Tondatei im Heimnetz über Port 8796.
+    env_file: .env
+    read_only: true
+    tmpfs: /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - data:/data # Konto und Schlüssel deines Zuhauses – nicht löschen, sonst musst du neu verbinden
+    logging:
+      options: {max-size: "2m", max-file: "2"}
+volumes:
+  data:

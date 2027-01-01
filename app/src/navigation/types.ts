@@ -24,13 +24,16 @@ export type RootStackParamList = {
   NewChat: {secret?: boolean; focus?: 'username'}; // "+" → Username, Einladungslink, QR-Code
   Requests: undefined; // Kontaktanfragen annehmen / ablehnen
   InviteQr: {secret?: boolean}; // eigener Einladungs-QR-Code
-  Invite: {token: string}; // jemand hat einen Einladungslink geöffnet
+  Invite: {token: string; home?: boolean; s?: string}; // jemand hat einen Einladungslink geöffnet
   NewGroup: {secret?: boolean}; // Gruppe erstellen (0.15)
   GroupInfo: {chatId: string; secret?: boolean}; // Mitglieder, Admins, austreten (0.15)
   Forward: {text: string; secret?: boolean; photo?: FwdPhoto; photos?: FwdPhoto[]; quote?: Quote; fromChat?: string}; // photos: mehrere Fotos (01.11.) // weiterleiten (0.16), Foto (0.32), in anderem Chat zitieren (0.40)
   // Notizen + Passwort-Tresor (0.24) – gibt es nur einmal, egal aus welchem Bereich
+  HomeLink: undefined; // Familie mit einem Link ins Zuhause (31.12.)
   HomeFamily: undefined; // Familie ins Zuhause einladen (18.11.)
-  HomePair: {code?: string} | undefined; // Home Assistant verbinden per Tipp/Code (18.11.)
+  HomeCheck: {pair?: boolean} | undefined; // Schlüssel des Zuhauses mit einem Code aus Home Assistant prüfen (31.12.)
+  HomePair: {code?: string; s?: string} | undefined; // s = Geheimnis aus dem Link (31.12.)
+  // // Home Assistant verbinden per Tipp/Code (18.11.)
   Home: {tab?: boolean; start?: number} | undefined; // Zuhause / Home Assistant (01.11.); start = auf die Startseite (Notfall, 03.11.)
   Notes: {tab?: boolean} | undefined; // tab: über die Leiste unten geöffnet (neue Aufteilung) → ohne Schiebe-Animation, mit Leiste
   NoteEdit: {id: string; share?: boolean};
@@ -45,6 +48,7 @@ export type RootStackParamList = {
   Feedback: undefined; // Problem melden (0.57)
   Licenses: undefined; // Open-Source-Lizenzen (0.59)
   Nina: undefined; // NINA-Warnungen für alle: Postleitzahl, Arten (20.12.)
+  Emergency: undefined; // Notrufnummern selbst eintragen (30.12.)
   SosSetup: undefined; // Notfall-Kontakte für den SOS-Knopf (26.10.)
   ChangePassword: undefined; // Passwort ändern (0.64)
   SecretLock: undefined; // Sperre des Geheimen Bereichs: Art + neue PIN (17.11.)

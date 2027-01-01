@@ -24,7 +24,8 @@ export type E2ETransport = Transport & {
   fingerprint(peer: string): Promise<{mine: Uint8Array; theirs: Uint8Array} | null>;
   forgetPeer(peer: string): Promise<void>;
   trust(peer: string): Promise<Trust>;
-  setVerified(peer: string, on: boolean): Promise<boolean>;
+  setVerified(peer: string, on: boolean, expect?: Uint8Array): Promise<boolean>; // expect = genau dieser Schlüssel, sonst false
+  sendNotice(to: string, id: string, payload: string): ReturnType<Transport['send']>; // fester Hinweis trotz Schlüsselwechsel
   ackChanged(peer: string): Promise<void>;
   checkCode(peer: string): Promise<string | null>; // Prüf-Code für den Prüf-Link (aus beiden Ausweis-Schlüsseln)
   groupE2E(gid: string): Promise<boolean>; // alle anderen Mitglieder verschlüsselt erreichbar?
@@ -121,35 +122,37 @@ export function e2eTransport(inner: Transport, token: string, me: string, hooks:
     return safetyQrText({name: me, key: f.mine}, {name: peer, key: f.theirs}).split(':').pop() as string;
   }
 
+  async function sendOne(to: string, id: string, payload: string, push: Parameters<Transport['send']>[3], notice: boolean): ReturnType<Transport['send']> {
+    if (!payload.startsWith('p0:')) {
+      return inner.send(to, id, payload, push);
+    }
+    let sealed;
+    try {
+      sealed = await sessions.seal(to, payload, notice);
+    } catch (e) {
+      if (e instanceof DowngradeError) {
+        return downgraded; // nie Klartext an jemanden, der schon verschlüsselt war
+      }
+      if (e instanceof KeyChangedError) {
+        return held;
+      }
+      return {ok: false, error: 'offline'}; // später nochmal (z.B. Schlüssel-Paket nicht erreichbar)
+    }
+    for (const w of sealed.before) {
+      const r = await inner.send(to, sessions.newEnvelopeId(), w, false);
+      if (!r.ok) {
+        await sessions.forget(to); // Willkommen nicht angekommen → Gruppe verwerfen, beim nächsten Mal neu
+        return r;
+      }
+    }
+    return inner.send(to, id, sealed.payload, push);
+  }
+
   return {
     ...inner,
     overview,
-
-    async send(to, id, payload, push) {
-      if (!payload.startsWith('p0:')) {
-        return inner.send(to, id, payload, push);
-      }
-      let sealed;
-      try {
-        sealed = await sessions.seal(to, payload);
-      } catch (e) {
-        if (e instanceof DowngradeError) {
-          return downgraded; // nie Klartext an jemanden, der schon verschlüsselt war
-        }
-        if (e instanceof KeyChangedError) {
-          return held;
-        }
-        return {ok: false, error: 'offline'}; // später nochmal (z.B. Schlüssel-Paket nicht erreichbar)
-      }
-      for (const w of sealed.before) {
-        const r = await inner.send(to, sessions.newEnvelopeId(), w, false);
-        if (!r.ok) {
-          await sessions.forget(to); // Willkommen nicht angekommen → Gruppe verwerfen, beim nächsten Mal neu
-          return r;
-        }
-      }
-      return inner.send(to, id, sealed.payload, push);
-    },
+    send: (to, id, payload, push) => sendOne(to, id, payload, push, false),
+    sendNotice: (to, id, payload) => sendOne(to, id, payload, true, true),
 
     // Gruppe: für jedes Mitglied einzeln verschlüsseln, in einer Sendung abschicken
     async sendGroup(gid, id, payload, push, to) {
@@ -249,7 +252,7 @@ export function e2eTransport(inner: Transport, token: string, me: string, hooks:
     fingerprint: peer => sessions.fingerprint(peer),
     forgetPeer: peer => sessions.forget(peer),
     trust: peer => sessions.trust(peer),
-    setVerified: (peer, on) => sessions.setVerified(peer, on),
+    setVerified: (peer, on, expect) => sessions.setVerified(peer, on, expect),
     ackChanged: peer => sessions.ackChanged(peer),
     checkCode,
     async groupE2E(gid) {

@@ -12,5 +12,6 @@ Dein eigener thalixcrypt-Server in Home Assistant. Nachrichten, Konten und dein 
 - Konten auf deinem Server und auf thalixcrypt.de sind getrennt. Mit deinem Konto schreibst du nur mit Konten auf deinem Server.
 - Von unterwegs erreichst du den Server nur über eine eigene Verbindung ins Heimnetz (z. B. Add-on „Tailscale“ oder VPN).
 - **Benachrichtigungen über thalixcrypt.de** (Schalter): Dein Server schickt dabei nur „weck das Handy auf“ – ohne Inhalt, Absender oder Namen. Aus = gar keine Verbindung zu uns, dafür keine Benachrichtigungen bei geschlossener App.
-- Läuft auch das Add-on **thalixcrypt** (Zuhause) im selben Home Assistant und ist es noch nicht verbunden, nimmt es automatisch diesen Server.
+- **Du willst nur dein Zuhause mit der App verbinden? Dann brauchst du dieses Add-on nicht**, das Add-on **thalixcrypt** reicht.
+- Soll dein Zuhause über diesen Server laufen: im Add-on **thalixcrypt** unter Konfiguration **Eigenen Server benutzen** einschalten und neu starten (vor dem ersten Verbinden).
 - Sicherung: Konten und Nachrichten-Warteschlange liegen im Add-on-Ordner und sind in den normalen Home-Assistant-Sicherungen enthalten.

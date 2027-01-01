@@ -61,7 +61,7 @@ Code: `homeassistant/hermes/` and `homeassistant/openclaw/`. More: https://thali
 
 ## Good to know
 
-- Code is published with a delay: a version's source appears when the next version is released (at most about eight weeks later); security fixes once most users have updated.
+- From version 0.161 on, the source appears on the same day as the release. The one exception: fixes for serious security holes are published once most users have updated.
 - Bug reports and ideas are welcome (issues or `@support` in the app); we do not accept code contributions for now.
 - License: AGPL-3.0. The name and logo “thalixcrypt” are not covered by the license – see [TRADEMARK.md](TRADEMARK.md).
 - Postcode and district data for warnings: GeoNames (CC BY 4.0, geonames.org).
@@ -120,9 +120,9 @@ Deine eigene KI schreibt dir verschlüsselt über thalixcrypt, statt über Teleg
 
 Code: `homeassistant/hermes/` und `homeassistant/openclaw/`. Mehr dazu: https://thalixcrypt.de/ki-agent
 
-### Veröffentlichung mit Verzögerung
+### Wann der Code erscheint
 
-Der Code einer Version erscheint hier, wenn die **nächste** Version herauskommt (spätestens etwa acht Wochen später). Behebungen von Sicherheitslücken erscheinen erst, wenn die meisten Nutzer aktualisiert haben. Die Fassungen in den Stores können deshalb neuer sein als dieser Stand.
+Ab Version 0.161 erscheint der Code am selben Tag, an dem die Version für alle herauskommt. Einzige Ausnahme: Schließt ein Update eine ernste Sicherheitslücke, folgt dieser Teil erst, wenn die meisten Nutzer aktualisiert haben.
 
 ### Mitmachen
 

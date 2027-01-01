@@ -23,12 +23,13 @@ import {ChevronLeftIcon, LockLineIcon, ShieldIcon, NotesIcon, KeyIcon, WarningIc
 import {serverLabel} from '../lib/serverChoice';
 import {openSupport} from '../lib/support';
 import SkullIcon from '../components/SkullIcon';
-import {t} from '../lib/i18n';
+import {t, getLang} from '../lib/i18n';
 import {openAgentGuide, openHelp} from '../lib/help';
 import ThemeBg from '../components/ThemeBg';
 import {lockLabel} from './SecretLockScreen';
 import {FOCUS_OPTIONS} from './FocusScreen';
 import {onSecretUi, secretKind} from '../state/secretArea';
+import {useEmNumbers} from '../lib/emergency';
 import {kreisName, useNinaPrefs} from '../lib/nina';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Profile'>;
@@ -40,6 +41,7 @@ export default function ProfileScreen({navigation, route}: Props) {
   const [confirm, setConfirm] = useState(false);
   const areas = useAreas();
   const nina = useNinaPrefs();
+  const em = useEmNumbers();
   const [kbPref, setKbPref] = useState(kbAfterSend());
   // Face ID für den Geheimen Bereich (26.10.): hier nur anzeigen/ausschalten – eingeschaltet wird nach der PIN
   const [bioCan, setBioCan] = useState(false);
@@ -209,6 +211,12 @@ export default function ProfileScreen({navigation, route}: Props) {
           sub={sosCount === 1 ? t('1 Kontakt – Notruf mit Standort') : sosCount ? t('{n} Kontakte – Notruf mit Standort', {n: sosCount}) : t('Noch nicht eingerichtet')}
           onPress={() => navigation.navigate('SosSetup')}
         />
+        <Row
+          icon={<Text style={styles.ninaIcon}>📞</Text>}
+          label={t('Notrufnummern')}
+          sub={em.police === em.call ? t('Notruf {nr}', {nr: em.call}) : t('Polizei {p} · Notruf {nr}', {p: em.police, nr: em.call})}
+          onPress={() => navigation.navigate('Emergency')}
+        />
         {/* NINA für alle (20.12.): amtliche Warnungen per Postleitzahl */}
         <Row
           icon={<Text style={styles.ninaIcon}>📢</Text>}
@@ -348,6 +356,15 @@ export default function ProfileScreen({navigation, route}: Props) {
         <Row icon={<InfoIcon size={18} color={ic} />} label={t('Hilfe')} sub={t('Häufige Probleme und Lösungen')} onPress={() => openHelp()} />
         <Row icon={<RobotIcon size={18} color={ic} />} label={t('KI-Assistent verbinden')} sub={t('Hermes Agent oder OpenClaw – Anleitung')} onPress={() => openAgentGuide(username)} />
         <Row icon={<WarningIcon size={18} color={ic} />} label={t('Problem melden')} onPress={() => navigation.navigate('Feedback')} />
+        {/* 31.12. (Entwurf docs/entwuerfe/facebook-gruppe.png): Gruppe ist deutsch → nur bei deutscher App */}
+        {getLang() === 'de' ? (
+          <Row
+            icon={<Text style={[styles.fbIcon, {color: ic}]}>f</Text>}
+            label="Facebook-Gruppe"
+            sub="Mit anderen austauschen · öffnet Facebook"
+            onPress={() => Linking.openURL('https://www.facebook.com/groups/1448913337343510/').catch(() => {})}
+          />
+        ) : null}
         {/* Kontakt per E-Mail (0.81): öffnet das Mail-Programm; ohne Mail-App wird die Adresse kopiert */}
         <Row
           icon={<MailIcon size={18} color={ic} />}
@@ -467,6 +484,7 @@ function Row({
 const CONTACT_MAIL = 'thalix@tutamail.com';
 
 const styles = StyleSheet.create({
+  fbIcon: {width: 18, textAlign: 'center', fontSize: 18, lineHeight: 20, fontWeight: '900'},
   ninaIcon: {fontSize: 17},
   sosIcon: {color: '#111', backgroundColor: '#FF8A1F', fontWeight: '900', fontSize: 10.5, borderRadius: 8, overflow: 'hidden', width: 30, paddingVertical: 8, textAlign: 'center'},
   flexFill: {flex: 1},
